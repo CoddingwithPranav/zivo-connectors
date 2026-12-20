@@ -1836,14 +1836,14 @@ models = [
 
 [package.metadata]
 requires-dist = [
-    { name = "faster-whisper", marker = "extra == 'models'", specifier = ">=1.1" },
+    { name = "faster-whisper", marker = "extra == 'models'", specifier = ">=1.2,<2" },
     { name = "onnxruntime", marker = "extra == 'models'", specifier = ">=1.20" },
     { name = "pillow", marker = "extra == 'models'", specifier = ">=11" },
     { name = "piper-tts", marker = "extra == 'models'", specifier = ">=1.3" },
     { name = "rembg", marker = "extra == 'models'", specifier = ">=2.0.60" },
     { name = "starlette", specifier = ">=0.40" },
     { name = "uvicorn", specifier = ">=0.32" },
-    { name = "vtracer", marker = "extra == 'models'", specifier = ">=0.6" },
+    { name = "vtracer", marker = "extra == 'models'", specifier = ">=1,<2" },
     { name = "zivo-core", editable = "packages/zivo-core" },
 ]
 provides-extras = ["models"]

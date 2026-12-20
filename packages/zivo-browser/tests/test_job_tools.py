@@ -24,7 +24,7 @@ from .conftest import connected, make_config
 from .test_browser import call
 
 TOKEN = "i" * 32
-pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
 
 
 @pytest.fixture(scope="module")
@@ -56,11 +56,13 @@ def clip(store: Store, tmp_path_factory: pytest.TempPathFactory) -> str:
     return store.save_path("/in/clip.mp4", out).id
 
 
+@needs_ffmpeg
 async def test_job_tools_are_listed(jclient: Client) -> None:
     names = {t.name for t in (await jclient.list_tools()).tools}
     assert {"speak", "transcribe", "media_convert", "media_info", "image_tools", "job"} <= names
 
 
+@needs_ffmpeg
 async def test_quick_job_returns_its_result(jclient: Client, clip: str, store: Store) -> None:
     text, _, error = await call(jclient, "media_info", file_id=clip, contact_sheet=True)
     assert not error, text
@@ -69,12 +71,14 @@ async def test_quick_job_returns_its_result(jclient: Client, clip: str, store: S
     assert sheet and store.get(sheet.group(0)).path == "/media/clip-sheet.jpg"
 
 
+@needs_ffmpeg
 async def test_media_convert_through_the_tool(jclient: Client, clip: str) -> None:
     text, _, error = await call(jclient, "media_convert", file_ids=[clip], operation="extract_audio")
     assert not error, text
     assert "/media/clip.mp3" in text
 
 
+@needs_ffmpeg
 async def test_long_job_returns_an_id_then_wait(jclient: Client, clip: str) -> None:
     text, _, error = await call(jclient, "media_convert", file_ids=[clip], operation="gif", wait=0)
     assert not error, text
@@ -86,12 +90,14 @@ async def test_long_job_returns_an_id_then_wait(jclient: Client, clip: str) -> N
     assert job_id in listing
 
 
+@needs_ffmpeg
 async def test_failed_job_is_an_error_with_the_reason(jclient: Client, store: Store) -> None:
     text_file = store.save("/in/n.txt", b"not media").id
     text, _, error = await call(jclient, "media_convert", file_ids=[text_file], operation="convert", to="mp3")
     assert error and "not a media file" in text
 
 
+@needs_ffmpeg
 async def test_bad_operation_rejected_before_queueing(jclient: Client, clip: str) -> None:
     _, _, error = await call(jclient, "media_convert", file_ids=[clip], operation="explode")
     assert error

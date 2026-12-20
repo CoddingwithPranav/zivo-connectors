@@ -29,12 +29,16 @@ def speak(args: dict[str, Any]) -> None:
 
 
 def transcribe(args: dict[str, Any]) -> None:
+    import numpy as np  # pyright: ignore[reportMissingImports]
     from faster_whisper import WhisperModel  # pyright: ignore[reportMissingImports]
 
     model = WhisperModel(
         args.get("model", "base"), device="cpu", compute_type="int8", download_root=str(models_dir() / "whisper"), cpu_threads=2
     )
-    segments, info = model.transcribe(args["audio"], language=args.get("language") or None, vad_filter=True, beam_size=1)
+    # The parent already made 16 kHz mono 16-bit WAV with ffmpeg; hand Whisper the samples, not a path (no PyAV decode).
+    with wave.open(args["audio"], "rb") as wav:
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    segments, info = model.transcribe(samples, language=args.get("language") or None, vad_filter=True, beam_size=1)
     out = {
         "language": info.language,
         "duration": info.duration,
@@ -54,7 +58,7 @@ def remove_background(args: dict[str, Any]) -> None:
 def vectorize(args: dict[str, Any]) -> None:
     import vtracer  # pyright: ignore[reportMissingImports]
 
-    vtracer.convert_image_to_svg_py(args["image"], args["out"], colormode="color", mode="spline", filter_speckle=4)
+    vtracer.convert_file(args["image"], args["out"], vtracer.Config(clustering="color-cluster", mode="spline", filter_speckle=4))
 
 
 OPS = {"speak": speak, "transcribe": transcribe, "remove_background": remove_background, "vectorize": vectorize}

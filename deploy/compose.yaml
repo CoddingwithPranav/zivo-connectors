@@ -37,7 +37,7 @@ services:
     read_only: true
     tmpfs: ["/tmp"]
     mem_limit: 3g
-    cpus: 1.5
+    cpu_shares: 256        # jobs use idle CPU; the browser wins when both are busy
     depends_on: [files]
 
   browser:
@@ -50,8 +50,9 @@ services:
       ZIVO_BROWSER_WORKER_URL: http://worker:8767
     ports: ["127.0.0.1:8765:8765"]
     volumes: ["./data/browser:/data"]
-    shm_size: 1gb
-    mem_limit: 3g
+    shm_size: 2gb
+    mem_limit: 6g
+    cpu_shares: 2048       # the browser gets the machine first
     depends_on: [files, worker]
 
 networks:
