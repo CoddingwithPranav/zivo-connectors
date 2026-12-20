@@ -47,6 +47,16 @@ async def test_trim(tmp_path: Path, files: FilesClient, store: Store, clip: str)
     assert 1.3 < duration(store, out.id) < 1.8
 
 
+async def test_outputs_never_replace_an_earlier_file(tmp_path: Path, files: FilesClient, store: Store, clip: str) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    first = (await media_convert({"file_ids": [clip], "operation": "trim", "end": 1.0}, ctx(tmp_path / "a", files))).files[0]
+    second = (await media_convert({"file_ids": [clip], "operation": "trim", "end": 2.0}, ctx(tmp_path / "b", files))).files[0]
+    assert first.id != second.id
+    assert second.path == first.path.replace(".mp4", "-2.mp4")
+    assert store.get(first.id).sha256 == first.sha256  # the earlier output (and any link to it) is untouched
+
+
 async def test_convert_to_webm_and_mp3(tmp_path: Path, files: FilesClient, store: Store, clip: str, tone: str) -> None:
     webm = (await media_convert({"file_ids": [clip], "operation": "convert", "to": "webm"}, ctx(tmp_path, files))).files[0]
     assert webm.path == "/media/clip.webm" and probe(store, webm.id)["format"]["format_name"].startswith("matroska")

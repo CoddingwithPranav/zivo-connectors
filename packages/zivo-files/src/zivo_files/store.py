@@ -174,8 +174,16 @@ class Store:
             tmp.unlink(missing_ok=True)
 
     async def save_stream(
-        self, path: str, chunks: AsyncIterator[bytes], *, mime: str | None = None, tags: Iterable[str] = (), overwrite: bool = True
+        self,
+        path: str,
+        chunks: AsyncIterator[bytes],
+        *,
+        mime: str | None = None,
+        tags: Iterable[str] = (),
+        overwrite: bool = True,
+        unique: bool = False,
     ) -> FileMeta:
+        """Store a stream at path. unique=True never replaces: a taken path becomes name-2.ext, name-3.ext..."""
         clean = normalise(path)
         out, tmp = self._spool()
         digest, size, head = hashlib.sha256(), 0, b""
@@ -189,7 +197,7 @@ class Store:
                         head += chunk[: 2048 - len(head)]
                     digest.update(chunk)
                     out.write(chunk)
-            return self._commit(clean, tmp, size, digest.hexdigest(), mime or guess_mime(clean, head), tags, overwrite)
+            return self._commit(clean, tmp, size, digest.hexdigest(), mime or guess_mime(clean, head), tags, overwrite, unique=unique)
         finally:
             tmp.unlink(missing_ok=True)
 
@@ -197,11 +205,15 @@ class Store:
         with source.open("rb") as fh:
             return self.save(path, fh, **kw)
 
-    def _commit(self, path: str, tmp: Path, size: int, sha: str, mime: str, tags: Iterable[str], overwrite: bool) -> FileMeta:
+    def _commit(
+        self, path: str, tmp: Path, size: int, sha: str, mime: str, tags: Iterable[str], overwrite: bool, *, unique: bool = False
+    ) -> FileMeta:
         now = time.time()
         tag_text = ",".join(sorted({t.strip().replace(",", " ") for t in tags if t.strip()}))
         with self.tx() as db:
             row = db.execute("SELECT id, created FROM files WHERE path = ?", (path,)).fetchone()
+            if row and unique:
+                path, row = self._free_path(db, path), None
             if row and not overwrite:
                 raise FileExistsError(f"{path} already exists (pass overwrite=true to replace it)")
             if self._folder_exists_as_file(db, path):
@@ -220,6 +232,15 @@ class Store:
                     (file_id, path, size, mime, sha, tag_text, now, now),
                 )
         return self.get(file_id)
+
+    @staticmethod
+    def _free_path(db: sqlite3.Connection, path: str) -> str:
+        stem, ext = posixpath.splitext(path)
+        for n in range(2, 10_000):
+            candidate = f"{stem}-{n}{ext}"
+            if db.execute("SELECT 1 FROM files WHERE path = ?", (candidate,)).fetchone() is None:
+                return candidate
+        raise FileExistsError(f"no free name left for {path}")
 
     @staticmethod
     def _folder_exists_as_file(db: sqlite3.Connection, path: str) -> bool:

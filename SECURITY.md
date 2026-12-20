@@ -29,6 +29,8 @@ Unzipping is all-or-nothing, with path-traversal checks, an entry limit (10,000)
 
 The containers run as non-root (uid 1000) with `no-new-privileges` and all capabilities dropped. Files and the worker have read-only root filesystems. Each container has a memory cap, and only Browser and Files publish ports, on 127.0.0.1 only.
 
+Each service receives only the secrets it uses; there is no shared env file. The worker runs ffmpeg and models on files from the web, so it holds only the internal token and sits on an internal-only Docker network with no route to the internet. Even a hostile media file that tricked ffmpeg could reach neither the vault key nor the outside world.
+
 ## Reporting
 
 This is a personal project. Please report problems privately to the repository owner.

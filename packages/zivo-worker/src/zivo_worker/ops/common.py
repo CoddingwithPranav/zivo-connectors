@@ -35,8 +35,9 @@ async def fetch_input(ctx: JobContext, file_id: str, index: int = 0) -> tuple[Pa
 
 
 async def store_output(ctx: JobContext, local: Path, path: str, tags: list[str]) -> FileMeta:
+    """Save a job's output. Never replaces an earlier file (or what its share links serve): a taken name gets -2, -3..."""
     mime = mimetypes.guess_type(local.name)[0]
-    return await ctx.files.put_file(path, local, mime=mime, tags=tags)
+    return await ctx.files.put_file(path, local, mime=mime, tags=tags, unique=True)
 
 
 async def probe(ctx: JobContext, path: Path) -> dict[str, Any]:

@@ -1,13 +1,12 @@
 # Zivo connectors on one host, behind the host's nginx (see deploy/nginx/ and deploy/README.md).
 #   cp .env.example .env && chmod 600 .env   # fill in the secrets
 #   docker compose up -d --build
-# Only Browser and Files are published, and only on 127.0.0.1; Worker is reachable from the private network alone.
+# Only Browser and Files are published, and only on 127.0.0.1. The worker runs ffmpeg and models on files
+# from the web, so it sits on an internal-only network (no route out) and holds just the internal token.
 name: zivo
 
 x-common: &common
   restart: unless-stopped
-  env_file: .env
-  networks: [zivo]
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
   logging:
@@ -19,8 +18,13 @@ services:
     <<: *common
     build: { context: .., dockerfile: docker/files.Dockerfile }
     image: zivo-files:latest
+    networks: [edge, private]
     environment:
       ZIVO_PUBLIC_URL: https://files.zivochat.xyz
+      ZIVO_OWNER_PASSWORD: ${ZIVO_OWNER_PASSWORD:?set in .env}
+      ZIVO_ACCESS_TOKEN: ${ZIVO_ACCESS_TOKEN:-}
+      ZIVO_INTERNAL_TOKEN: ${ZIVO_INTERNAL_TOKEN:?set in .env}
+      ZIVO_LOG: ${ZIVO_LOG:-INFO}
     ports: ["127.0.0.1:8766:8766"]
     volumes: ["./data/files:/data"]
     read_only: true
@@ -31,8 +35,11 @@ services:
     <<: *common
     build: { context: .., dockerfile: docker/worker.Dockerfile }
     image: zivo-worker:latest
+    networks: [private]
     environment:
       ZIVO_WORKER_FILES_URL: http://files:8766
+      ZIVO_INTERNAL_TOKEN: ${ZIVO_INTERNAL_TOKEN:?set in .env}
+      ZIVO_LOG: ${ZIVO_LOG:-INFO}
     volumes: ["./data/worker:/data"]
     read_only: true
     tmpfs: ["/tmp"]
@@ -44,10 +51,16 @@ services:
     <<: *common
     build: { context: .., dockerfile: docker/browser.Dockerfile }
     image: zivo-browser:latest
+    networks: [edge, private]
     environment:
       ZIVO_PUBLIC_URL: https://browser.zivochat.xyz
       ZIVO_BROWSER_FILES_URL: http://files:8766
       ZIVO_BROWSER_WORKER_URL: http://worker:8767
+      ZIVO_OWNER_PASSWORD: ${ZIVO_OWNER_PASSWORD:?set in .env}
+      ZIVO_ACCESS_TOKEN: ${ZIVO_ACCESS_TOKEN:-}
+      ZIVO_INTERNAL_TOKEN: ${ZIVO_INTERNAL_TOKEN:?set in .env}
+      ZIVO_VAULT_KEY: ${ZIVO_VAULT_KEY:-}
+      ZIVO_LOG: ${ZIVO_LOG:-INFO}
     ports: ["127.0.0.1:8765:8765"]
     volumes: ["./data/browser:/data"]
     shm_size: 2gb
@@ -56,5 +69,8 @@ services:
     depends_on: [files, worker]
 
 networks:
-  zivo:
+  edge:                    # internet access and the published ports
     driver: bridge
+  private:                 # service-to-service only; no route out
+    driver: bridge
+    internal: true

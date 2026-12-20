@@ -27,6 +27,8 @@ dev = [
     "ruff>=0.8",
     "pyright>=1.1.390",
     "websockets>=17.4",
+    "pyyaml>=6.0.5",
+    "types-pyyaml>=6.0.12.20261220",
 ]
 
 [tool.pytest.ini_options]

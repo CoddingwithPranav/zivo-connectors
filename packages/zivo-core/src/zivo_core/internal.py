@@ -61,22 +61,33 @@ class FilesClient:
             raise RuntimeError(f"Zivo Files answered {response.status_code}: {detail}")
 
     async def put(
-        self, path: str, data: bytes | AsyncIterator[bytes], *, mime: str | None = None, tags: list[str] | None = None
+        self,
+        path: str,
+        data: bytes | AsyncIterator[bytes],
+        *,
+        mime: str | None = None,
+        tags: list[str] | None = None,
+        unique: bool = False,
     ) -> FileMeta:
+        """Store data at path. unique=True never replaces an existing file: Files picks name-2.ext and so on."""
         params = {"path": path, "tags": json.dumps(tags or [])}
+        if unique:
+            params["unique"] = "1"
         if mime:
             params["mime"] = mime
         response = await self._http.post("/internal/files", params=params, content=data)
         self._raise(response, path)
         return FileMeta.model_validate(response.json())
 
-    async def put_file(self, path: str, source: Path, *, mime: str | None = None, tags: list[str] | None = None) -> FileMeta:
+    async def put_file(
+        self, path: str, source: Path, *, mime: str | None = None, tags: list[str] | None = None, unique: bool = False
+    ) -> FileMeta:
         async def chunks() -> AsyncIterator[bytes]:
             with source.open("rb") as fh:
                 while chunk := fh.read(1 << 20):
                     yield chunk
 
-        return await self.put(path, chunks(), mime=mime, tags=tags)
+        return await self.put(path, chunks(), mime=mime, tags=tags, unique=unique)
 
     async def meta(self, file_id: str) -> FileMeta:
         response = await self._http.get(f"/internal/files/{file_id}/meta")

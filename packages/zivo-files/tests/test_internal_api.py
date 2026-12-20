@@ -46,3 +46,12 @@ async def test_internal_requires_token(store: Store) -> None:
 async def test_missing_file_is_lookup_error(store: Store) -> None:
     with pytest.raises(LookupError):
         await client(store).meta("f_missing")
+
+
+async def test_upload_unique_picks_a_free_name(store: Store) -> None:
+    files = client(store)
+    a = await files.put("/u/report.txt", b"one")
+    b = await files.put("/u/report.txt", b"two", unique=True)
+    c = await files.put("/u/report.txt", b"three", unique=True)
+    assert (b.path, c.path) == ("/u/report-2.txt", "/u/report-3.txt")
+    assert store.get(a.id).sha256 == a.sha256 and len({a.id, b.id, c.id}) == 3

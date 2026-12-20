@@ -26,7 +26,11 @@ def internal_routes(store: Store, token: str) -> list[BaseRoute]:
         try:
             tags = json.loads(request.query_params.get("tags", "[]"))
             meta = await store.save_stream(
-                request.query_params.get("path", ""), request.stream(), mime=request.query_params.get("mime"), tags=tags
+                request.query_params.get("path", ""),
+                request.stream(),
+                mime=request.query_params.get("mime"),
+                tags=tags,
+                unique=request.query_params.get("unique") == "1",
             )
         except (ValueError, FileExistsError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
