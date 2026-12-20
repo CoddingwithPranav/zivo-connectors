@@ -45,3 +45,21 @@ async def test_server_info_lists_its_icons(tmp_path: Path) -> None:
         ("https://zivo.example.com/icon.png", "image/png"),
         ("https://zivo.example.com/icon.svg", "image/svg+xml"),
     ]
+
+
+async def test_home_page_points_favicon_fetchers_at_the_icons(tmp_path: Path) -> None:
+    settings = make(tmp_path)
+    app = http_app(build_mcp(settings, instructions="i", description="d", icons=icon_dir(tmp_path)), settings)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8766") as web:
+        home = await web.get("/")
+        assert home.status_code == 200 and home.headers["content-type"].startswith("text/html")
+        for link in (
+            'rel="icon" href="/favicon.ico"',
+            'rel="icon" type="image/svg+xml" href="/icon.svg"',
+            'rel="apple-touch-icon" href="/apple-touch-icon.png"',
+        ):
+            assert link in home.text
+        assert "Zivo Test" in home.text and "/mcp" in home.text
+        for alias in ("/favicon.png", "/apple-touch-icon.png"):
+            response = await web.get(alias)
+            assert response.status_code == 200 and response.content.startswith(b"\x89PNG"), alias

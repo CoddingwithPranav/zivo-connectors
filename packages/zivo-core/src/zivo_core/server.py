@@ -12,6 +12,7 @@ authorization server for one owner. Settings come from `ZIVO_*` variables:
 
 from __future__ import annotations
 
+import html
 import ipaddress
 import logging
 from collections.abc import Awaitable, Callable
@@ -29,7 +30,7 @@ from mcp.types import Icon
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.routing import BaseRoute
 
 from .auth import OwnerAuthProvider, StaticTokenVerifier
@@ -175,9 +176,40 @@ def build_mcp(
     if provider is not None:
         server.custom_route("/login", methods=["GET", "POST"], include_in_schema=False)(provider.login)
     if icons is not None:
-        for name, mime in (("favicon.ico", "image/x-icon"), ("icon.png", "image/png"), ("icon.svg", "image/svg+xml")):
-            server.custom_route(f"/{name}", methods=["GET", "HEAD"], include_in_schema=False)(icon_endpoint(icons / name, mime))
+        files = (
+            ("favicon.ico", "favicon.ico", "image/x-icon"),
+            ("icon.png", "icon.png", "image/png"),
+            ("icon.svg", "icon.svg", "image/svg+xml"),
+            ("favicon.png", "icon.png", "image/png"),
+            ("apple-touch-icon.png", "icon.png", "image/png"),
+        )
+        for route, name, mime in files:
+            server.custom_route(f"/{route}", methods=["GET", "HEAD"], include_in_schema=False)(icon_endpoint(icons / name, mime))
+        server.custom_route("/", methods=["GET", "HEAD"], include_in_schema=False)(home_endpoint(settings))
     return server
+
+
+def home_endpoint(settings: ConnectorSettings) -> Callable[[Request], Awaitable[Response]]:
+    """A bare page that names the connector and links its icons, so favicon services and link previews find them."""
+    title = html.escape(settings.title)
+    mcp_url = html.escape(f"{settings.public_url or settings.base_url}/mcp")
+    page = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title><meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+<link rel="icon" type="image/png" sizes="512x512" href="/icon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:title" content="{title}"><meta property="og:image" content="/icon.png">
+<style>body{{font:16px/1.5 system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;color:#1d2433}}
+main{{text-align:center;padding:24px}}img{{width:96px;height:96px}}code{{background:#eef0f5;padding:2px 6px;border-radius:4px}}</style>
+</head><body><main><img src="/icon.svg" alt=""><h1>{title}</h1>
+<p>A connector for Claude. Add <code>{mcp_url}</code> in Claude's connector settings.</p></main></body></html>"""
+
+    async def serve(_: Request) -> Response:
+        return HTMLResponse(page, headers={"Cache-Control": "public, max-age=3600"})
+
+    return serve
 
 
 def icon_endpoint(path: Path, mime: str) -> Callable[[Request], Awaitable[Response]]:
