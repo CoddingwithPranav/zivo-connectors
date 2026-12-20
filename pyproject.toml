@@ -37,7 +37,7 @@ extend-exclude = ["packages/zivo-browser/src/zivo_browser/engine"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "A", "C4", "SIM", "RUF"]
-ignore = ["RUF001", "RUF002", "RUF003"]
+ignore = ["RUF001", "RUF002", "RUF003", "E501"]  # the formatter owns line length; long strings stay whole
 
 [tool.ruff.lint.per-file-ignores]
 "packages/zivo-core/src/zivo_core/auth.py" = ["E501"]

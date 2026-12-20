@@ -1,8 +1,12 @@
 [project]
 name = "zivo-files"
 version = "0.1.0"
+description = "Zivo Files: a remote MCP connector for lasting file storage with public share links."
 requires-python = ">=3.12"
-dependencies = ["zivo-core"]
+dependencies = ["zivo-core", "httpx>=0.28", "pypdf>=5", "python-multipart>=0.0.18"]
+
+[project.scripts]
+zivo-files = "zivo_files.app:main"
 
 [tool.uv.sources]
 zivo-core = { workspace = true }
