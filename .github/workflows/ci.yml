@@ -1,0 +1,24 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: System tools (Firefox, ffmpeg, tesseract)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg tesseract-ocr xvfb x11vnc
+          command -v firefox || sudo apt-get install -y firefox
+      - run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check . && uv run ruff format --check packages/zivo-core packages/zivo-files packages/zivo-worker
+      - name: Types
+        run: uv run pyright
+      - name: Test
+        run: uv run pytest -q

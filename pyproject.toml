@@ -1,0 +1,50 @@
+[project]
+name = "zivo-connectors"
+version = "0.1.0"
+description = "Zivo: remote MCP connectors that give Claude a signed-in browser, lasting files with public links, and media jobs."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Pranav Mishra" }]
+requires-python = ">=3.12"
+dependencies = ["zivo-core", "zivo-files", "zivo-browser", "zivo-worker"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+zivo-core = { workspace = true }
+zivo-files = { workspace = true }
+zivo-browser = { workspace = true }
+zivo-worker = { workspace = true }
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8", "pyright>=1.1.390"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+addopts = "--import-mode=importlib"
+testpaths = ["packages"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+extend-exclude = ["packages/zivo-browser/src/zivo_browser/engine"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "A", "C4", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"packages/zivo-core/src/zivo_core/auth.py" = ["E501"]
+"**/tests/site.py" = ["E501"]
+"**/tests/*.py" = ["E501"]
+
+[tool.pyright]
+include = ["packages/zivo-core/src", "packages/zivo-files/src", "packages/zivo-worker/src"]
+typeCheckingMode = "basic"
+pythonVersion = "3.12"
