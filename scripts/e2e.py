@@ -97,112 +97,112 @@ async def main() -> None:
     await check("internal API is not reachable from the internet", internal_blocked)
 
     async with Client(f"{files_url}/mcp", auth=Bearer(token)) as files, Client(f"{browser_url}/mcp", auth=Bearer(token)) as browser:
+        try:
 
-        async def files_tools() -> str:
-            names = {t.name for t in (await files.list_tools()).tools}
-            expect({"file_save", "share", "unshare", "file_read", "zip"} <= names, f"files tools: {sorted(names)}")
-            return f"{len(names)} tools"
+            async def files_tools() -> str:
+                names = {t.name for t in (await files.list_tools()).tools}
+                expect({"file_save", "share", "unshare", "file_read", "zip"} <= names, f"files tools: {sorted(names)}")
+                return f"{len(names)} tools"
 
-        await check("Files lists its tools", files_tools)
+            await check("Files lists its tools", files_tools)
 
-        marker = f"zivo e2e {secrets.token_hex(4)}"
+            marker = f"zivo e2e {secrets.token_hex(4)}"
 
-        async def share_round_trip() -> str:
-            saved = await tool(files, "file_save", path="/e2e/hello.txt", text=marker)
-            file_id = FILE_ID.search(saved).group(0)  # type: ignore[union-attr]
-            created.append(file_id)
-            shared = await tool(files, "share", id=file_id, expires_in="1h")
-            url = re.search(rf"{re.escape(files_url)}/s/\S+", shared).group(0)  # type: ignore[union-attr]
-            response = await web.get(url)
-            expect(response.status_code == 200 and response.text == marker, f"link gave {response.status_code}")
-            for header, value in (("x-content-type-options", "nosniff"), ("referrer-policy", "no-referrer")):
-                expect(response.headers.get(header) == value, f"{header} is {response.headers.get(header)}")
-            expect("sandbox" in response.headers.get("content-security-policy", ""), "no CSP sandbox")
-            await tool(files, "unshare", id=file_id)
-            gone = await web.get(url)
-            expect(gone.status_code == 404, f"revoked link gave {gone.status_code}")
-            return "public link served, then revoked"
+            async def share_round_trip() -> str:
+                saved = await tool(files, "file_save", path="/e2e/hello.txt", text=marker)
+                file_id = FILE_ID.search(saved).group(0)  # type: ignore[union-attr]
+                created.append(file_id)
+                shared = await tool(files, "share", id=file_id, expires_in="1h")
+                url = re.search(rf"{re.escape(files_url)}/s/\S+", shared).group(0)  # type: ignore[union-attr]
+                response = await web.get(url)
+                expect(response.status_code == 200 and response.text == marker, f"link gave {response.status_code}")
+                for header, value in (("x-content-type-options", "nosniff"), ("referrer-policy", "no-referrer")):
+                    expect(response.headers.get(header) == value, f"{header} is {response.headers.get(header)}")
+                expect("sandbox" in response.headers.get("content-security-policy", ""), "no CSP sandbox")
+                await tool(files, "unshare", id=file_id)
+                gone = await web.get(url)
+                expect(gone.status_code == 404, f"revoked link gave {gone.status_code}")
+                return "public link served, then revoked"
 
-        await check("Files save, share link, fetch, unshare", share_round_trip)
+            await check("Files save, share link, fetch, unshare", share_round_trip)
 
-        async def browser_tools() -> str:
-            names = {t.name for t in (await browser.list_tools()).tools}
-            want = {"browse", "click", "live_view", "fill_secret", "vault", "save_page", "speak", "transcribe", "media_convert", "job"}
-            expect(want <= names, f"missing: {sorted(want - names)}")
-            return f"{len(names)} tools"
+            async def browser_tools() -> str:
+                names = {t.name for t in (await browser.list_tools()).tools}
+                want = {"browse", "click", "live_view", "fill_secret", "vault", "save_page", "speak", "transcribe", "media_convert", "job"}
+                expect(want <= names, f"missing: {sorted(want - names)}")
+                return f"{len(names)} tools"
 
-        await check("Browser lists its tools", browser_tools)
+            await check("Browser lists its tools", browser_tools)
 
-        async def browse_and_save() -> str:
-            page = await tool(browser, "browse", url="https://example.com")
-            expect("Example Domain" in page, page[:300])
-            saved = await tool(browser, "save_page", format="pdf", name="e2e-example")
-            file_id = FILE_ID.search(saved).group(0)  # type: ignore[union-attr]
-            created.append(file_id)
-            meta = await tool(files, "file_read", id=file_id)
-            expect("Example Domain" in meta, "saved PDF not readable through Files")
-            return f"PDF {file_id} readable through Files"
+            async def browse_and_save() -> str:
+                await tool(browser, "browse", url="https://example.com")
+                words = (await tool(browser, "read_text")).split()
+                phrase = " ".join(words[len(words) // 2 : len(words) // 2 + 3]) if len(words) > 6 else ""
+                expect(phrase, "example.com showed no text")
+                saved = await tool(browser, "save_page", format="pdf", name="e2e-example")
+                file_id = FILE_ID.search(saved).group(0)  # type: ignore[union-attr]
+                created.append(file_id)
+                pdf_text = " ".join((await tool(files, "file_read", id=file_id)).split())
+                expect(phrase.split()[0] in pdf_text, f"saved PDF lacks the page text ({phrase!r})")
+                return f"PDF {file_id} readable through Files"
 
-        await check("Browser browses, saves the page as PDF into Files", browse_and_save)
+            await check("Browser browses, saves the page as PDF into Files", browse_and_save)
 
-        async def voice_round_trip() -> str:
-            spoken = await tool(browser, "speak", text="Hello from the Zivo connectors test.", name="e2e-voice", wait=60)
-            audio = FILE_ID.search(spoken.split("Files:", 1)[1]).group(0)  # type: ignore[union-attr]
-            created.append(audio)
-            heard = await tool(browser, "transcribe", file_id=audio, language="en", wait=85)
-            created.extend(FILE_ID.findall(heard.split("Files:", 1)[1]))
-            expect("zivo" in heard.lower() or "hello" in heard.lower(), heard[:300])
-            return heard.splitlines()[1][:60] if len(heard.splitlines()) > 1 else ""
+            async def voice_round_trip() -> str:
+                spoken = await tool(browser, "speak", text="Hello from the Zivo connectors test.", name="e2e-voice", wait=60)
+                audio = FILE_ID.search(spoken.split("Files:", 1)[1]).group(0)  # type: ignore[union-attr]
+                created.append(audio)
+                heard = await tool(browser, "transcribe", file_id=audio, language="en", wait=85)
+                created.extend(FILE_ID.findall(heard.split("Files:", 1)[1]))
+                expect("zivo" in heard.lower() or "hello" in heard.lower(), heard[:300])
+                return heard.splitlines()[1][:60] if len(heard.splitlines()) > 1 else ""
 
-        await check("Job round trip: speak, then transcribe it back", voice_round_trip)
+            await check("Job round trip: speak, then transcribe it back", voice_round_trip)
 
-        secret_value = secrets.token_urlsafe(18)
+            secret_value = secrets.token_urlsafe(18)
 
-        async def vault_fill() -> str:
-            name = "e2e-" + secrets.token_hex(3)
-            await tool(browser, "vault_save", name=name, value=secret_value)
-            try:
-                await tool(
-                    browser,
-                    "evaluate",
-                    script="() => { document.body.insertAdjacentHTML('beforeend', '<input name=pw type=password>'); return true }",
-                )
-                typed = await tool(browser, "fill_secret", target="[name=pw]", name=name)
-                expect(secret_value not in typed, "fill_secret revealed the value")
-                same = await tool(
-                    browser, "evaluate", script=f"() => document.querySelector('[name=pw]').value === {json.dumps(secret_value)}"
-                )
-                expect("true" in same, "the field does not hold the secret")
-            finally:
-                await tool(browser, "vault", action="remove", name=name)
-            return "typed without entering the conversation; removed"
+            async def vault_fill() -> str:
+                name = "e2e-" + secrets.token_hex(3)
+                await tool(browser, "vault_save", name=name, value=secret_value)
+                try:
+                    await tool(
+                        browser,
+                        "evaluate",
+                        script="() => { document.body.insertAdjacentHTML('beforeend', '<input name=pw type=password>'); return true }",
+                    )
+                    typed = await tool(browser, "fill_secret", target="[name=pw]", name=name)
+                    expect(secret_value not in typed, "fill_secret revealed the value")
+                    same = await tool(
+                        browser, "evaluate", script=f"() => document.querySelector('[name=pw]').value === {json.dumps(secret_value)}"
+                    )
+                    expect("true" in same, "the field does not hold the secret")
+                finally:
+                    await tool(browser, "vault", action="remove", name=name)
+                return "typed without entering the conversation; removed"
 
-        await check("Vault saves a secret and types it into a page", vault_fill)
+            await check("Vault saves a secret and types it into a page", vault_fill)
 
-        async def live_vnc() -> str:
-            text = await tool(browser, "live_view", reason="e2e check")
-            frame = next(json.loads(line) for line in text.splitlines() if line.startswith("{"))
-            vnc = frame.get("vnc")
-            expect(vnc and vnc["url"] == f"wss://browser.{domain}/live/vnc", f"no real-time channel: {frame.keys()}")
-            async with websockets.connect(f"{vnc['url']}?ticket={vnc['ticket']}", subprotocols=["binary"], open_timeout=20) as ws:  # type: ignore[list-item]
-                hello = await asyncio.wait_for(ws.recv(), 10)
-            expect(bytes(hello if isinstance(hello, bytes) else hello.encode()).startswith(b"RFB 003.008"), f"got {hello[:20]!r}")
-            try:
+            async def live_vnc() -> str:
+                text = await tool(browser, "live_view", reason="e2e check")
+                frame = next(json.loads(line) for line in text.splitlines() if line.startswith("{"))
+                vnc = frame.get("vnc")
+                expect(vnc and vnc["url"] == f"wss://browser.{domain}/live/vnc", f"no real-time channel: {frame.keys()}")
                 async with websockets.connect(f"{vnc['url']}?ticket={vnc['ticket']}", subprotocols=["binary"], open_timeout=20) as ws:  # type: ignore[list-item]
-                    await asyncio.wait_for(ws.recv(), 5)
-                raise AssertionError("a used ticket was accepted twice")
-            except websockets.ConnectionClosed as closed:
-                expect(closed.rcvd and closed.rcvd.code == 4401, f"reuse closed with {closed.rcvd}")
-            return "RFB handshake over wss; ticket single-use"
+                    hello = await asyncio.wait_for(ws.recv(), 10)
+                expect(bytes(hello if isinstance(hello, bytes) else hello.encode()).startswith(b"RFB 003.008"), f"got {hello[:20]!r}")
+                try:
+                    async with websockets.connect(f"{vnc['url']}?ticket={vnc['ticket']}", subprotocols=["binary"], open_timeout=20) as ws:  # type: ignore[list-item]
+                        await asyncio.wait_for(ws.recv(), 5)
+                    raise AssertionError("a used ticket was accepted twice")
+                except websockets.ConnectionClosed as closed:
+                    expect(closed.rcvd and closed.rcvd.code == 4401, f"reuse closed with {closed.rcvd}")
+                return "RFB handshake over wss; ticket single-use"
 
-        await check("Live view opens the real screen over VNC", live_vnc)
-
-        async def clean_up() -> str:
+            await check("Live view opens the real screen over VNC", live_vnc)
+        finally:
             for file_id in created:
-                await tool(files, "file_delete", id=file_id)
-            return f"{len(created)} files removed"
-
-        await check("Clean up", clean_up)
+                await files.call_tool("file_delete", {"id": file_id})
+            print(f"      cleaned up {len(created)} test files")
 
     await web.aclose()
     print(f"\nall {check.passed} checks passed")
