@@ -45,6 +45,7 @@ ignore = ["RUF001", "RUF002", "RUF003", "E501"]  # the formatter owns line lengt
 "**/tests/*.py" = ["E501"]
 
 [tool.pyright]
-include = ["packages/zivo-core/src", "packages/zivo-files/src", "packages/zivo-worker/src"]
+include = ["packages/zivo-core/src", "packages/zivo-files/src", "packages/zivo-worker/src", "packages/zivo-browser/src"]
+exclude = ["packages/zivo-browser/src/zivo_browser/engine", "**/__pycache__"]
 typeCheckingMode = "basic"
 pythonVersion = "3.12"

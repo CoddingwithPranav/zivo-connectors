@@ -32,8 +32,8 @@ from .vnc_bridge import Tickets
 
 RESOURCE = "ui://zivo-browser/live.html"
 FRAME_QUALITY = 60
-APP_ONLY = ["app"]
-INTERNAL = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
+APP_ONLY: list[Literal["app"]] = ["app"]
+INTERNAL = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
 
 
 async def frame(name: str, page: Page) -> list[Any]:

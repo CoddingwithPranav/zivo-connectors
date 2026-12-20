@@ -35,10 +35,10 @@ MAX_LINES = 1500
 MAX_RESULT = 100_000  # Claude takes about 150k characters per tool result
 SETTLE_MS = 2500
 
-READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
-ACTS = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=True)
-ACTS_RISKY = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=True)
-LOCAL = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False)
+READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=True)
+ACTS = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
+ACTS_RISKY = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=True)
+LOCAL = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 
 Tab = Annotated[str | None, Field(description="Tab id like 't2'. Omit for the current tab.")]
 ApiUrl = Annotated[str, Field(description="Absolute URL, or a path relative to the current page's site.")]
@@ -515,7 +515,7 @@ def register(server: MCPServer[Any], session: Session) -> None:
                     raise ToolError(f"Recipe not saved: {exc}") from exc
                 script = steps
             session.knowledge.set_recipe(site, recipe_name, recipe_steps, script)
-            done.append(f"saved recipe {recipe_name!r}" + (f" with {len(steps)} replayable steps" if script else ""))
+            done.append(f"saved recipe {recipe_name!r}" + (f" with {len(script)} replayable steps" if script else ""))
         elif recipe_name or recipe_steps:
             raise ToolError("A recipe needs both recipe_name and recipe_steps.")
         if not done:
