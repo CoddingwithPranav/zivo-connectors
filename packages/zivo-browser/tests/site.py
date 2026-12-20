@@ -8,6 +8,10 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+# Names that a cut at 60, 100 or 120 UTF-16 units would split in the middle of an emoji (a surrogate pair).
+EMOJI = """<!doctype html><html><head><title>Emoji</title></head><body>
+<button>{}</button><a href="/">{}</a><p>{}</p></body></html>""".format("a" * 99 + "\U0001F602" * 3, "b" * 59 + "\U0001F525" * 3, "c" * 119 + "\U0001F680" * 3)
+
 PRODUCTS = [
     {"id": 101, "name": "Red kettle", "price": 30},
     {"id": 102, "name": "Blue kettle", "price": 35},
@@ -110,6 +114,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, TOOLS)
         elif url.path == "/report.csv":
             self._send(200, "id,name\n1,Red kettle\n", "text/csv", {"Content-Disposition": 'attachment; filename="report.csv"'})
+        elif url.path == "/emoji":
+            self._send(200, EMOJI)
         elif url.path == "/drag":
             self._send(200, DRAG)
         elif url.path == "/popup":

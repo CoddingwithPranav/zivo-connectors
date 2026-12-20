@@ -46,13 +46,26 @@ MaxChars = Annotated[int, Field(ge=200, le=MAX_RESULT)]
 Target = Annotated[str, Field(description="An element: a ref from the snapshot ('e12'), or a selector (CSS, 'text=Sign in', '//xpath').")]
 
 
+def clean_text[T](value: T) -> T:
+    """Replace half an emoji (a lone UTF-16 surrogate, which pages and scripts can produce) with U+FFFD.
+
+    Such text cannot be encoded as UTF-8, so one broken title would make the whole reply unsendable.
+    Strings, and strings inside lists, are cleaned; anything else is returned as it is.
+    """
+    if isinstance(value, str):
+        return value.encode("utf-16", "surrogatepass").decode("utf-16", "replace")  # type: ignore[return-value]
+    if isinstance(value, list):
+        return [clean_text(item) for item in value]  # type: ignore[return-value]
+    return value
+
+
 def friendly[**P, R](fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
-    """Turn browser failures into short ToolErrors that tell Claude what to do next."""
+    """Turn browser failures into short ToolErrors that tell Claude what to do next; keep replies encodable."""
 
     @functools.wraps(fn)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         try:
-            return await fn(*args, **kwargs)
+            return clean_text(await fn(*args, **kwargs))
         except ToolError:
             raise
         except LookupError as exc:
@@ -403,7 +416,7 @@ def register(server: MCPServer[Any], session: Session) -> None:
             "async (a) => { try { const r = await fetch(a.url, {method: a.method, headers: a.headers || {},"
             " body: a.body ?? undefined, credentials: 'include'}); const t = await r.text();"
             " return {status: r.status, url: r.url, type: r.headers.get('content-type') || '', length: t.length,"
-            " body: t.slice(0, a.max)}; } catch (e) { return {error: String(e)}; } }",
+            " body: (t.length > a.max && /[\\uD800-\\uDBFF]/.test(t[a.max - 1]) ? t.slice(0, a.max - 1) : t.slice(0, a.max))}; } catch (e) { return {error: String(e)}; } }",
             {"url": url, "method": method, "body": body, "headers": headers, "max": max_chars},
         )
         if not isinstance(result, dict):

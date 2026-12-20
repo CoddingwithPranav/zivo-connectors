@@ -8,6 +8,9 @@
 (() => {
   if (window.__cb) return;
   const norm = (s) => (s || "").replace(/\s+/g, " ").trim();
+  // Shorten without splitting an emoji: a cut between the halves of a UTF-16 surrogate pair
+  // leaves text that no JSON encoder can send.
+  const clip = (text, n) => { const out = String(text).slice(0, n); return /[\uD800-\uDBFF]$/.test(out) ? out.slice(0, -1) : out; };
   const matches = (text, value, exact) => {
     if (value && typeof value === "object" && value.regex !== undefined) {
       return new RegExp(value.regex, value.flags || "").test(text);
@@ -330,7 +333,7 @@
     if (el.id) s += "#" + el.id;
     const role = roleOf(el), name = nameOf(el);
     if (role) s += `[role=${role}]`;
-    if (name) s += ` "${name.slice(0, 60)}"`;
+    if (name) s += ` "${clip(name, 60)}"`;
     return s;
   };
   // The page as an agent reads it: one line per meaningful node, interactive
@@ -352,20 +355,20 @@
       const meaningful = role && !["generic", "presentation", "none", "list", "listitem", "row", "cell", "table"].includes(role);
       if (meaningful) {
         const name = nameOf(el);
-        let line = `${"  ".repeat(depth)}- ${role}${name ? ` "${name.slice(0, 100)}"` : ""}`;
+        let line = `${"  ".repeat(depth)}- ${role}${name ? ` "${clip(name, 100)}"` : ""}`;
         if (INTERACTIVE.has(role) || el.isContentEditable || (el.tagName === "INPUT" && el.type === "file")) {
           line += ` [ref=${ref(el)}]`;
           if (!enabled(el)) line += " [disabled]";
           if (el.checked || el.getAttribute("aria-checked") === "true") line += " [checked]";
           if (el.getAttribute("aria-expanded") === "true") line += " [expanded]";
-          if ("value" in el && el.value && role !== "button") line += ` value="${String(el.value).slice(0, 60)}"`;
+          if ("value" in el && el.value && role !== "button") line += ` value="${clip(el.value, 60)}"`;
         }
         out.push(line);
         snapshot(el.shadowRoot || el, depth + 1, out, limit, opts);
       } else {
         if (opts.text && !el.children.length) {
           const t = norm(el.textContent);
-          if (t && t.length > 1) out.push(`${"  ".repeat(depth)}- text "${t.slice(0, 120)}"`);
+          if (t && t.length > 1) out.push(`${"  ".repeat(depth)}- text "${clip(t, 120)}"`);
         }
         snapshot(el.shadowRoot || el, depth, out, limit, opts);
       }
