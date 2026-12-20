@@ -19,8 +19,8 @@ from .site import Site
 pytestmark = needs_firefox
 
 
-async def call(client: Client, name: str, **args: Any) -> tuple[str, list[Any], bool]:
-    result = await client.call_tool(name, args)
+async def call(client: Client, tool: str, /, **args: Any) -> tuple[str, list[Any], bool]:
+    result = await client.call_tool(tool, args)
     texts = [b.text for b in result.content if b.type == "text"]
     images = [b for b in result.content if b.type == "image"]
     return "\n".join(texts), images, bool(result.is_error)

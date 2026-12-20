@@ -29,8 +29,9 @@ from zivo_core.config import env, env_flag, load_dotenv
 from zivo_core.internal import FilesClient
 from zivo_core.server import ConnectorSettings, build_mcp, run_http
 
-from . import __version__, devtools, live, render, tools, transfer
+from . import __version__, devtools, interact, live, render, tools, transfer, vault
 from .session import Session
+from .vault import Vault
 
 log = logging.getLogger("zivo_browser")
 
@@ -122,17 +123,22 @@ def build(config: BrowserConfig, session: Session | None = None, *, files: Files
         finally:
             await session.close()
 
+    secrets_vault = Vault(settings.home / "vault.json", config.vault_key) if config.vault_key else None
+    apps = live.build(session)
+    vault.register_app(apps, secrets_vault)
     server = build_mcp(
         settings,
         instructions=INSTRUCTIONS,
         description="A real, signed-in Firefox for Claude: browse, act, learn sites, and hand over to you in a live view.",
         lifespan=lifespan,
-        extensions=[live.build(session)],
+        extensions=[apps],
     )
     tools.register(server, session)
     transfer.register(server, session)
     devtools.register(server, session)
     render.register(server, session)
+    interact.register(server, session, session.state)
+    vault.register_tools(server, session, secrets_vault)
     return BrowserApp(server, session)
 
 

@@ -67,6 +67,7 @@ class Session:
         files: FilesClient | None = None,
     ) -> None:
         self.home = home
+        self.profile = profile
         self.profile_dir = home / "profiles" / profile
         self.headless = headless
         self.learn = learn
@@ -75,6 +76,7 @@ class Session:
         self.idle_closed = False
         self.knowledge = Knowledge(home)
         self.files = files
+        self.state: Any = None  # tools.register sets the page-state formatter
         self._context: EngineContext | None = None
         self._open_lock = asyncio.Lock()
         self._tab_ids: dict[str, str] = {}  # BiDi context id -> "tN"
@@ -226,6 +228,22 @@ class Session:
             return
         record.file_id = meta.id
         self.notice(record.tab, f"Download complete: {record.filename}, saved to Zivo Files as {meta.path} ({meta.id})")
+
+    def profile_names(self) -> list[str]:
+        root = self.home / "profiles"
+        names = {p.name for p in root.iterdir() if p.is_dir()} if root.exists() else set()
+        return sorted(names | {self.profile})
+
+    async def use_profile(self, name: str) -> None:
+        """Switch to another signed-in profile: the current Firefox closes (its sign-ins are saved first)."""
+        if name == self.profile:
+            return
+        async with self._open_lock:
+            await self._close_browser()
+            self.profile = name
+            self.profile_dir = self.home / "profiles" / name
+            self.profile_dir.mkdir(parents=True, exist_ok=True)
+            self.notices.clear()
 
     async def close_if_idle(self) -> bool:
         """Light when unused: close Firefox after the idle time; sign-ins are saved, the next call reopens it."""

@@ -47,6 +47,24 @@ TOOLS = """<!doctype html><html><head><title>Tools</title></head><body>
 <p id="out">idle</p>
 <script>console.error('tools page error marker'); fetch('/api/search?q=red');</script>
 </body></html>"""
+DRAG = """<!doctype html><html><head><title>Drag</title></head><body style="margin:40px">
+<input type="range" aria-label="Volume" min="0" max="100" value="0" style="width:400px"
+  oninput="document.getElementById('vol').textContent = this.value">
+<p>Volume: <span id="vol">0</span></p>
+<div id="card" style="width:80px;height:40px;background:#c33;position:absolute;left:40px;top:150px">Card</div>
+<div id="zone" style="width:200px;height:120px;border:2px dashed #333;position:absolute;left:400px;top:130px">Drop here</div>
+<p id="dropped" style="position:absolute;top:300px">not dropped</p>
+<script>
+const card = document.getElementById('card'); let dragging = false;
+card.addEventListener('mousedown', () => { dragging = true; });
+document.addEventListener('mousemove', (e) => { if (dragging) { card.style.left = (e.clientX - 40) + 'px'; card.style.top = (e.clientY - 20) + 'px'; } });
+document.addEventListener('mouseup', (e) => {
+  if (!dragging) return; dragging = false;
+  const z = document.getElementById('zone').getBoundingClientRect();
+  if (e.clientX > z.left && e.clientX < z.right && e.clientY > z.top && e.clientY < z.bottom)
+    document.getElementById('dropped').textContent = 'dropped in zone';
+});
+</script></body></html>"""
 POPUP = "<!doctype html><html><head><title>Help</title></head><body><h1>Help page</h1></body></html>"
 
 
@@ -92,6 +110,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, TOOLS)
         elif url.path == "/report.csv":
             self._send(200, "id,name\n1,Red kettle\n", "text/csv", {"Content-Disposition": 'attachment; filename="report.csv"'})
+        elif url.path == "/drag":
+            self._send(200, DRAG)
         elif url.path == "/popup":
             self._send(200, POPUP)
         else:

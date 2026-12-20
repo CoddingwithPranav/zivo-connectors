@@ -131,6 +131,8 @@ def register(server: MCPServer[Any], session: Session) -> None:
                 out.append(f"... snapshot cut at {lines} lines; pass max_lines or find=, or use read_text.")
         return "\n".join(out)
 
+    session.state = state  # used by modules that return the page after an action (interact)
+
     # -- seeing ------------------------------------------------------------------
 
     @server.tool(annotations=ACTS, title="Open a web page")
@@ -482,9 +484,20 @@ def register(server: MCPServer[Any], session: Session) -> None:
                 description="How to do it next time: URLs, selectors, endpoints, in order. Prefer stable selectors and API calls over refs."
             ),
         ] = None,
+        steps: Annotated[
+            list[dict[str, Any]] | None,
+            Field(
+                description="Optional replayable steps for run_recipe, e.g. [{\"do\": \"goto\", \"url\": \"/search?q={{query}}\"}, "
+                "{\"do\": \"click\", \"target\": \"text=First result\"}, {\"do\": \"extract\", \"js\": \"() => document.title\", "
+                "\"save_as\": \"title\"}]. Kinds: goto, click, fill (value, submit), press (key), select (value), wait_for (text), "
+                "api_get, api_send (method, body), extract (js, save_as). {{name}} is filled from run_recipe inputs."
+            ),
+        ] = None,
         forget: Annotated[str | None, Field(description="A note, recipe name or endpoint signature to delete; '*' for all.")] = None,
     ) -> str:
-        """Save a note or a named recipe (steps, URLs, selectors, endpoints) about a site; it is shown on later visits."""
+        """Save a note or a named recipe (steps, URLs, selectors, endpoints) about a site; it is shown on later visits.
+
+        Add structured `steps` to make the recipe replayable with run_recipe (fast repeat and scheduled runs)."""
         done = []
         if forget:
             done.append("forgot " + forget if session.knowledge.forget(site, forget) else f"nothing named {forget!r}")
@@ -492,8 +505,17 @@ def register(server: MCPServer[Any], session: Session) -> None:
             session.knowledge.add_note(site, note)
             done.append("saved note")
         if recipe_name and recipe_steps:
-            session.knowledge.set_recipe(site, recipe_name, recipe_steps)
-            done.append(f"saved recipe {recipe_name!r}")
+            script = None
+            if steps:
+                from .recipes import RecipeError, parse_steps
+
+                try:
+                    parse_steps(steps)
+                except RecipeError as exc:
+                    raise ToolError(f"Recipe not saved: {exc}") from exc
+                script = steps
+            session.knowledge.set_recipe(site, recipe_name, recipe_steps, script)
+            done.append(f"saved recipe {recipe_name!r}" + (f" with {len(steps)} replayable steps" if script else ""))
         elif recipe_name or recipe_steps:
             raise ToolError("A recipe needs both recipe_name and recipe_steps.")
         if not done:

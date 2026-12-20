@@ -160,9 +160,15 @@ class Knowledge:
             data["notes"] = data["notes"][-MAX_NOTES:]
         self.save(site)
 
-    def set_recipe(self, site: str, name: str, steps: str) -> None:
-        self.load(site)["recipes"][name.strip()] = {"steps": steps.strip(), "saved": int(time.time())}
+    def set_recipe(self, site: str, name: str, steps: str, script: list[dict[str, Any]] | None = None) -> None:
+        entry: dict[str, Any] = {"steps": steps.strip(), "saved": int(time.time())}
+        if script:
+            entry["script"] = script
+        self.load(site)["recipes"][name.strip()] = entry
         self.save(site)
+
+    def recipe(self, site: str, name: str) -> dict[str, Any] | None:
+        return self.load(site)["recipes"].get(name.strip())
 
     def forget(self, site: str, what: str) -> bool:
         data = self.load(site)

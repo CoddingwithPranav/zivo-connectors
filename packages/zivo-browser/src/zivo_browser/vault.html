@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zivo vault</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: var(--color-background-primary, light-dark(#ffffff, #17171c));
+    --text: var(--color-text-primary, light-dark(#18181b, #ececf1));
+    --muted: var(--color-text-secondary, light-dark(#5b5b66, #a3a3b0));
+    --line: var(--color-border-primary, light-dark(#dcdce3, #34343d));
+    --accent: #7c3aed;
+    --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px; background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); }
+  label { display: block; margin: 8px 0 4px; color: var(--muted); font-size: 12px; }
+  input { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  button { margin-top: 10px; padding: 8px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+  #status { margin-top: 8px; color: var(--muted); }
+  .err { color: #e5484d !important; }
+  p { margin: 0 0 6px; }
+</style>
+</head>
+<body>
+  <p><strong>Save a secret to the Zivo vault</strong></p>
+  <p style="color:var(--muted)">The value goes straight to your server, encrypted. Claude can type it into pages but never sees it.</p>
+  <form id="form" autocomplete="off">
+    <label for="name">Name</label>
+    <input id="name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" spellcheck="false">
+    <label for="value">Value</label>
+    <input id="value" type="password" required autocomplete="new-password">
+    <button type="submit">Save to vault</button>
+  </form>
+  <div id="status"></div>
+<script>
+(() => {
+  "use strict";
+  const PROTOCOL = "2026-01-26";
+  const $ = (id) => document.getElementById(id);
+  let nextId = 1;
+  const pending = new Map();
+  const send = (msg) => window.parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+  const request = (method, params) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    send({ id, method, params });
+    setTimeout(() => { if (pending.delete(id)) reject(new Error(method + " timed out")); }, 60000);
+  });
+  const notify = (method, params) => send({ method, params: params || {} });
+  const status = (text, bad) => { $("status").textContent = text; $("status").className = bad ? "err" : ""; };
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id != null && !msg.method) {
+      const waiter = pending.get(msg.id);
+      if (!waiter) return;
+      pending.delete(msg.id);
+      msg.error ? waiter.reject(new Error(msg.error.message || "error")) : waiter.resolve(msg.result);
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-input" && msg.params && msg.params.arguments) {
+      const args = msg.params.arguments;
+      if (args.name && !$("name").value) $("name").value = args.name;
+      if (args.action && args.action !== "add") { $("form").hidden = true; }
+      ($("name").value ? $("value") : $("name")).focus();
+    } else if (msg.method === "ui/notifications/host-context-changed" && msg.params && msg.params.theme) {
+      document.documentElement.style.colorScheme = msg.params.theme;
+    } else if (msg.method === "ui/resource-teardown") {
+      send({ id: msg.id, result: {} });
+    } else if (msg.id != null && msg.method) {
+      send({ id: msg.id, error: { code: -32601, message: "Method not found" } });
+    }
+  });
+
+  $("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("name").value.trim(), value = $("value").value;
+    if (!name || !value) return;
+    status("Saving...");
+    try {
+      const res = await request("tools/call", { name: "vault_save", arguments: { name, value } });
+      $("value").value = "";
+      if (res && res.isError) { status((res.content || []).map((b) => b.text || "").join(" ") || "Could not save", true); return; }
+      status("Saved “" + name + "”. You can tell Claude it is saved.");
+      $("form").hidden = true;
+      try {
+        await request("ui/message", { role: "user", content: [{ type: "text", text: "I saved the secret “" + name + "” in the vault." }] });
+      } catch (_) { /* the person can say it themselves */ }
+    } catch (err) { status("Could not save: " + err.message, true); }
+  });
+
+  new ResizeObserver(() => notify("ui/notifications/size-changed", { height: Math.ceil(document.documentElement.scrollHeight) })).observe(document.body);
+  request("ui/initialize", { appInfo: { name: "zivo-vault", version: "0.1.0" }, appCapabilities: {}, protocolVersion: PROTOCOL })
+    .then(() => notify("ui/notifications/initialized", {}))
+    .catch((e) => status("Could not connect to Claude: " + e.message, true));
+})();
+</script>
+</body>
+</html>
