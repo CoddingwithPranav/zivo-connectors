@@ -9,6 +9,7 @@ import argparse
 import logging
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -49,6 +50,7 @@ def build(settings: ConnectorSettings) -> FilesApp:
         settings,
         instructions=INSTRUCTIONS,
         description="Lasting file storage for Claude, with public share links.",
+        icons=Path(__file__).parent / "static",
     )
     register(server, store, shares)
     routes = share_routes(store, shares)

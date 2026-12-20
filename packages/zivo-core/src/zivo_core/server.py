@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,10 +25,11 @@ import uvicorn
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import Icon
 from pydantic import AnyHttpUrl
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import BaseRoute
 
 from .auth import OwnerAuthProvider, StaticTokenVerifier
@@ -109,8 +110,13 @@ def build_mcp(
     description: str,
     lifespan: Callable[[MCPServer[Any]], AbstractAsyncContextManager[None]] | None = None,
     extensions: list[Any] | None = None,
+    icons: Path | None = None,
 ) -> MCPServer[Any]:
-    """An MCPServer with the owner's OAuth (or static token) wired in, plus `/health` and `/login`."""
+    """An MCPServer with the owner's OAuth (or static token) wired in, plus `/health` and `/login`.
+
+    icons: a folder holding icon.png (512 px), icon.svg and favicon.ico. They are listed in the server's
+    MCP info (what Claude shows beside the connector) and served at /icon.png, /icon.svg and /favicon.ico.
+    """
     settings.home.mkdir(parents=True, exist_ok=True)
     auth: AuthSettings | None = None
     provider: OwnerAuthProvider | None = None
@@ -143,6 +149,12 @@ def build_mcp(
     kwargs: dict[str, Any] = {}
     if lifespan is not None:
         kwargs["lifespan"] = lifespan
+    if icons is not None:
+        base = settings.public_url or settings.base_url
+        kwargs["icons"] = [
+            Icon(src=f"{base}/icon.png", mime_type="image/png", sizes=["512x512"]),
+            Icon(src=f"{base}/icon.svg", mime_type="image/svg+xml", sizes=["any"]),
+        ]
     server: MCPServer[Any] = MCPServer(
         name=settings.name,
         title=settings.title,
@@ -162,7 +174,17 @@ def build_mcp(
 
     if provider is not None:
         server.custom_route("/login", methods=["GET", "POST"], include_in_schema=False)(provider.login)
+    if icons is not None:
+        for name, mime in (("favicon.ico", "image/x-icon"), ("icon.png", "image/png"), ("icon.svg", "image/svg+xml")):
+            server.custom_route(f"/{name}", methods=["GET", "HEAD"], include_in_schema=False)(icon_endpoint(icons / name, mime))
     return server
+
+
+def icon_endpoint(path: Path, mime: str) -> Callable[[Request], Awaitable[Response]]:
+    async def serve(_: Request) -> Response:
+        return FileResponse(path, media_type=mime, headers={"Cache-Control": "public, max-age=86400"})
+
+    return serve
 
 
 def transport_security(settings: ConnectorSettings) -> TransportSecuritySettings:

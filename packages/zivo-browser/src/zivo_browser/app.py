@@ -21,6 +21,7 @@ import secrets
 import sys
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
@@ -161,6 +162,7 @@ def build(
         description="A real, signed-in Firefox for Claude: browse, act, learn sites, and hand over to you in a live view.",
         lifespan=lifespan,
         extensions=[apps],
+        icons=Path(__file__).parent / "static",
     )
     tools.register(server, session)
     transfer.register(server, session)
