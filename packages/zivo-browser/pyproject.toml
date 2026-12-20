@@ -1,8 +1,12 @@
 [project]
 name = "zivo-browser"
 version = "0.1.0"
+description = "Zivo Browser: a remote MCP connector driving a real, signed-in Firefox, with a live view, vault, recipes and media jobs."
 requires-python = ">=3.12"
-dependencies = ["zivo-core"]
+dependencies = ["zivo-core", "httpx>=0.28", "websockets>=14", "cryptography>=43"]
+
+[project.scripts]
+zivo-browser = "zivo_browser.app:main"
 
 [tool.uv.sources]
 zivo-core = { workspace = true }

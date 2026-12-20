@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zivo Browser - live</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: var(--color-background-primary, light-dark(#ffffff, #17171c));
+    --panel: var(--color-background-secondary, light-dark(#f3f3f6, #222229));
+    --text: var(--color-text-primary, light-dark(#18181b, #ececf1));
+    --muted: var(--color-text-secondary, light-dark(#5b5b66, #a3a3b0));
+    --line: var(--color-border-primary, light-dark(#dcdce3, #34343d));
+    --accent: #7c3aed;
+    --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 var(--font); }
+  .bar { display: flex; gap: 6px; align-items: center; padding: 6px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .bar input { flex: 1; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; cursor: pointer; white-space: nowrap; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #ask { padding: 6px 10px; color: var(--muted); }
+  #ask:empty { display: none; }
+  #screen { position: relative; outline: none; cursor: pointer; line-height: 0; }
+  #screen:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+  #screen img { width: 100%; height: auto; display: block; user-select: none; -webkit-user-drag: none; }
+  #screen .hint { position: absolute; inset: auto 8px 8px auto; padding: 3px 8px; border-radius: 999px; background: rgba(0,0,0,.6); color: #fff; font-size: 11px; line-height: 1.4; pointer-events: none; }
+  #overlay { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.45); color: #fff; font-size: 14px; line-height: 1.4; }
+  #overlay[hidden] { display: none; }
+  .foot { display: flex; gap: 6px; align-items: center; padding: 6px; border-top: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  .foot input { width: 12rem; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
+  #status { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .err { color: #e5484d; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <button id="back" title="Back">&larr;</button>
+    <input id="url" spellcheck="false" autocomplete="off" aria-label="Address">
+    <button id="done" class="primary" title="Tell Claude you are finished">Done - continue</button>
+  </div>
+  <div id="ask"></div>
+  <div id="screen" tabindex="0" aria-label="Live browser. Click to interact; type when focused.">
+    <img id="img" alt="The browser page">
+    <span class="hint">click &amp; type here</span>
+    <div id="overlay">Connecting to the browser...</div>
+  </div>
+  <div class="foot">
+    <input id="secret" type="password" placeholder="Password or code" autocomplete="off" aria-label="Type a secret into the focused field">
+    <button id="send-secret" title="Types into the field you last clicked, without showing it">Type secret</button>
+    <button data-key="Enter">Enter</button>
+    <button data-key="Tab">Tab</button>
+    <button data-key="Backspace">&#9003;</button>
+    <button data-key="Escape">Esc</button>
+    <span id="status"></span>
+  </div>
+<script>
+(() => {
+  "use strict";
+  const PROTOCOL = "2026-01-26";
+  const POLL_MS = 1200, IDLE_PAUSE_MS = 10 * 60 * 1000;
+  const $ = (id) => document.getElementById(id);
+  const img = $("img"), screen = $("screen"), overlay = $("overlay"), status = $("status"), urlBox = $("url");
+
+  // -- JSON-RPC over postMessage to the host ---------------------------------
+  let nextId = 1;
+  const pending = new Map();
+  const send = (msg) => window.parent.postMessage({ jsonrpc: "2.0", ...msg }, "*");
+  const request = (method, params) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    send({ id, method, params });
+    setTimeout(() => { if (pending.delete(id)) reject(new Error(method + " timed out")); }, 90000);
+  });
+  const notify = (method, params) => send({ method, params: params || {} });
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id != null && !msg.method) {
+      const waiter = pending.get(msg.id);
+      if (!waiter) return;
+      pending.delete(msg.id);
+      msg.error ? waiter.reject(new Error(msg.error.message || "error")) : waiter.resolve(msg.result);
+      return;
+    }
+    switch (msg.method) {
+      case "ui/notifications/tool-input":
+        if (msg.params && msg.params.arguments) {
+          if (msg.params.arguments.reason) $("ask").textContent = msg.params.arguments.reason;
+          if (msg.params.arguments.tab) state.tab = msg.params.arguments.tab;
+        }
+        break;
+      case "ui/notifications/tool-result": render(msg.params); break;
+      case "ui/notifications/host-context-changed": applyContext(msg.params); break;
+      case "ui/resource-teardown": stopped = true; send({ id: msg.id, result: {} }); break;
+      default:
+        if (msg.id != null) send({ id: msg.id, error: { code: -32601, message: "Method not found" } });
+    }
+  });
+
+  // -- state and rendering -------------------------------------------------------
+  const state = { tab: null, url: "", width: 1280, height: 900 };
+  let busy = false, stopped = false, lastInput = Date.now();
+
+  function applyContext(ctx) {
+    if (!ctx) return;
+    if (ctx.theme) document.documentElement.style.colorScheme = ctx.theme;
+    const vars = ctx.styles && ctx.styles.variables;
+    if (vars) for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty(k, v);
+  }
+
+  function render(result) {
+    if (!result) return;
+    const blocks = result.content || [];
+    if (result.isError) {
+      const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join(" ");
+      setStatus(text || "The browser reported an error", true);
+      return;
+    }
+    for (const b of blocks) {
+      if (b.type === "text") {
+        try {
+          const info = JSON.parse(b.text);
+          if (info && typeof info.url === "string") {
+            Object.assign(state, info);
+            if (document.activeElement !== urlBox) urlBox.value = info.url;
+          }
+        } catch (_) { /* the plain-text summary line */ }
+      } else if (b.type === "image" && b.data) {
+        img.src = "data:" + (b.mimeType || "image/jpeg") + ";base64," + b.data;
+        overlay.hidden = true;
+      }
+    }
+    reportSize();
+  }
+
+  function setStatus(text, error) {
+    status.textContent = text;
+    status.className = error ? "err" : "";
+  }
+
+  async function call(name, args) {
+    const result = await request("tools/call", { name, arguments: { ...args, tab: state.tab } });
+    render(result);
+    return result;
+  }
+
+  async function act(args) {
+    lastInput = Date.now();
+    if (overlay.textContent.startsWith("Paused")) overlay.hidden = true;
+    busy = true;
+    setStatus("...");
+    try { await call("live_input", args); setStatus(""); }
+    catch (e) { setStatus(e.message, true); }
+    finally { busy = false; }
+  }
+
+  // -- the frame loop ----------------------------------------------------------------
+  async function poll() {
+    while (!stopped) {
+      await new Promise((r) => setTimeout(r, POLL_MS));
+      if (stopped) break;
+      if (busy || document.visibilityState !== "visible") continue;
+      if (Date.now() - lastInput > IDLE_PAUSE_MS) {
+        overlay.textContent = "Paused - click to resume";
+        overlay.hidden = false;
+        continue;
+      }
+      busy = true;
+      try { await call("live_frame", {}); } catch (e) { setStatus(e.message, true); }
+      finally { busy = false; }
+    }
+  }
+
+  // -- input ---------------------------------------------------------------------------
+  const point = (event) => {
+    const r = img.getBoundingClientRect();
+    return { x: (event.clientX - r.left) / r.width * state.width, y: (event.clientY - r.top) / r.height * state.height };
+  };
+  screen.addEventListener("click", (e) => { screen.focus(); act({ kind: "click", ...point(e) }); });
+  screen.addEventListener("dblclick", (e) => { e.preventDefault(); act({ kind: "dblclick", ...point(e) }); });
+  screen.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    if (busy) return;
+    act({ kind: "scroll", ...point(e), delta: Math.max(-1200, Math.min(1200, e.deltaY * 2)) });
+  }, { passive: false });
+
+  const SPECIAL = new Set(["Enter", "Tab", "Backspace", "Delete", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft",
+    "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
+  let typed = "", typeTimer = null;
+  const flushTyped = () => { if (typed) { const t = typed; typed = ""; act({ kind: "type", text: t }); } };
+  screen.addEventListener("keydown", (e) => {
+    const mod = e.ctrlKey || e.metaKey || e.altKey;
+    if (mod && e.key.length === 1 && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return; // paste handles it
+    if (SPECIAL.has(e.key) || (mod && e.key.length === 1)) {
+      e.preventDefault();
+      flushTyped();
+      const combo = (e.ctrlKey ? "Control+" : "") + (e.metaKey ? "Meta+" : "") + (e.altKey ? "Alt+" : "") +
+                    (e.shiftKey && e.key.length > 1 ? "Shift+" : "") + e.key;
+      act({ kind: "key", text: combo });
+    } else if (e.key.length === 1) {
+      e.preventDefault();
+      typed += e.key;
+      clearTimeout(typeTimer);
+      typeTimer = setTimeout(flushTyped, 250);
+    }
+  });
+  screen.addEventListener("paste", (e) => {
+    const text = (e.clipboardData && e.clipboardData.getData("text")) || "";
+    if (text) { e.preventDefault(); flushTyped(); act({ kind: "type", text }); }
+  });
+  document.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => act({ kind: "key", text: b.dataset.key })));
+  $("send-secret").addEventListener("click", () => {
+    const box = $("secret");
+    if (!box.value) return;
+    const text = box.value;
+    box.value = "";
+    act({ kind: "type", text });
+  });
+  $("secret").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("send-secret").click(); } });
+  urlBox.addEventListener("keydown", (e) => { if (e.key === "Enter" && urlBox.value.trim()) { act({ kind: "navigate", text: urlBox.value.trim() }); urlBox.blur(); } });
+  $("back").addEventListener("click", () => act({ kind: "back" }));
+  $("done").addEventListener("click", async () => {
+    stopped = true;
+    overlay.textContent = "Handed back to Claude.";
+    overlay.hidden = false;
+    try {
+      await request("ui/message", { role: "user", content: [{ type: "text",
+        text: "I'm done in the live view (tab " + (state.tab || "current") + ", now at " + state.url + "). Please continue." }] });
+    } catch (e) { setStatus("Tell Claude you are done: " + e.message, true); }
+  });
+
+  // -- size: tell the host how tall we are -----------------------------------------------
+  let lastHeight = 0;
+  function reportSize() {
+    const h = Math.ceil(document.documentElement.scrollHeight);
+    if (Math.abs(h - lastHeight) > 2) { lastHeight = h; notify("ui/notifications/size-changed", { height: h }); }
+  }
+  new ResizeObserver(reportSize).observe(document.body);
+  img.addEventListener("load", reportSize);
+
+  // -- start ----------------------------------------------------------------------------------
+  request("ui/initialize", { appInfo: { name: "zivo-browser-live-view", version: "0.1.0" }, appCapabilities: {}, protocolVersion: PROTOCOL })
+    .then((res) => {
+      applyContext(res && res.hostContext);
+      notify("ui/notifications/initialized", {});
+      reportSize();
+      poll();
+    })
+    .catch((e) => { overlay.textContent = "Could not connect to Claude: " + e.message; });
+})();
+</script>
+</body>
+</html>
