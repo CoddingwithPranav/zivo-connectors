@@ -1,0 +1,59 @@
+# Zivo connectors on one host, behind the host's nginx (see deploy/nginx/ and deploy/README.md).
+#   cp .env.example .env && chmod 600 .env   # fill in the secrets
+#   docker compose up -d --build
+# Only Browser and Files are published, and only on 127.0.0.1; Worker is reachable from the private network alone.
+name: zivo
+
+x-common: &common
+  restart: unless-stopped
+  env_file: .env
+  networks: [zivo]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  files:
+    <<: *common
+    build: { context: .., dockerfile: docker/files.Dockerfile }
+    image: zivo-files:latest
+    environment:
+      ZIVO_PUBLIC_URL: https://files.zivochat.xyz
+    ports: ["127.0.0.1:8766:8766"]
+    volumes: ["./data/files:/data"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    mem_limit: 768m
+
+  worker:
+    <<: *common
+    build: { context: .., dockerfile: docker/worker.Dockerfile }
+    image: zivo-worker:latest
+    environment:
+      ZIVO_WORKER_FILES_URL: http://files:8766
+    volumes: ["./data/worker:/data"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    mem_limit: 3g
+    cpus: 1.5
+    depends_on: [files]
+
+  browser:
+    <<: *common
+    build: { context: .., dockerfile: docker/browser.Dockerfile }
+    image: zivo-browser:latest
+    environment:
+      ZIVO_PUBLIC_URL: https://browser.zivochat.xyz
+      ZIVO_BROWSER_FILES_URL: http://files:8766
+      ZIVO_BROWSER_WORKER_URL: http://worker:8767
+    ports: ["127.0.0.1:8765:8765"]
+    volumes: ["./data/browser:/data"]
+    shm_size: 1gb
+    mem_limit: 3g
+    depends_on: [files, worker]
+
+networks:
+  zivo:
+    driver: bridge
