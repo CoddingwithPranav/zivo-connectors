@@ -18,8 +18,9 @@ import json
 from importlib import resources
 from typing import Annotated, Any, Literal
 
-from mcp.server.apps import Apps
+from mcp.server.apps import Apps, ResourceCsp
 from mcp.server.mcpserver import Image
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 from pydantic import Field
 
@@ -27,6 +28,7 @@ from .engine import BrowserError, Page
 from .engine.bidi import BidiError
 from .session import Session
 from .tools import friendly, settle
+from .vnc_bridge import Tickets
 
 RESOURCE = "ui://zivo-browser/live.html"
 FRAME_QUALITY = 60
@@ -46,15 +48,33 @@ async def frame(name: str, page: Page) -> list[Any]:
     return [json.dumps(info), Image(data=data, format="jpeg")]
 
 
-def build(session: Session) -> Apps:
+def page_html(realtime: bool) -> str:
+    """The view's HTML; with the real-time channel on, the bundled noVNC client is inlined (MPL-2.0, see vendor/)."""
+    html = resources.files(__package__).joinpath("live.html").read_text(encoding="utf-8")
+    if realtime:
+        bundle = resources.files(__package__).joinpath("vendor/novnc.js").read_text(encoding="utf-8")
+        html = html.replace("<!--NOVNC-->", f'<script type="module">{bundle}</script>')
+    return html
+
+
+def build(session: Session, *, public_url: str | None = None, tickets: Tickets | None = None) -> Apps:
+    """The live view app. `tickets` turns on the real-time channel (the display must be running)."""
+    realtime = tickets is not None and bool(public_url)
+    ws_origin = "wss://" + (public_url or "").split("://", 1)[-1].rstrip("/")
     apps = Apps()
     apps.add_html_resource(
         RESOURCE,
-        resources.files(__package__).joinpath("live.html").read_text(encoding="utf-8"),
+        page_html(realtime),
         name="Zivo Browser live view",
         description="The browser Claude is using, live: click and type in it to sign in or solve a captcha.",
         prefers_border=True,
+        csp=ResourceCsp(connect_domains=[ws_origin]) if realtime else None,
     )
+
+    def vnc_info() -> dict[str, str] | None:
+        if not realtime or tickets is None:
+            return None
+        return {"url": f"{ws_origin}/live/vnc", "ticket": tickets.mint()}
 
     @apps.tool(resource_uri=RESOURCE, annotations=INTERNAL, structured_output=False, title="Show the browser live")
     @friendly
@@ -72,7 +92,19 @@ def build(session: Session) -> Apps:
         if url:
             await page.goto(url if "://" in url else f"https://{url}", timeout=45_000)
             await settle(page, 1500)
-        return [f"Live view of {name} is open. Asked the person: {reason}", *await frame(name, page)]
+        info, image = await frame(name, page)
+        if (vnc := vnc_info()) is not None:
+            info = json.dumps({**json.loads(info), "vnc": vnc})
+        return [f"Live view of {name} is open. Asked the person: {reason}", info, image]
+
+    @apps.tool(resource_uri=RESOURCE, visibility=APP_ONLY, annotations=INTERNAL, structured_output=False, title="Live view ticket")
+    @friendly
+    async def live_ticket() -> str:
+        """A fresh single-use ticket for the real-time channel (called by the view itself when it reconnects)."""
+        vnc = vnc_info()
+        if vnc is None:
+            raise ToolError("The real-time view is off on this server.")
+        return json.dumps(vnc)
 
     @apps.tool(resource_uri=RESOURCE, visibility=APP_ONLY, annotations=INTERNAL, structured_output=False, title="Live view frame")
     @friendly

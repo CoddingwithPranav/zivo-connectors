@@ -34,7 +34,12 @@
   .foot input { width: 12rem; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; }
   #status { margin-left: auto; color: var(--muted); font-size: 12px; }
   .err { color: #e5484d; }
+  #vnc { height: min(72vh, 900px); background: #000; }
+  #vnc[hidden] { display: none; }
+  #screen[hidden] { display: none; }
+  .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #30a46c; margin-right: 4px; }
 </style>
+<!--NOVNC-->
 </head>
 <body>
   <div class="bar">
@@ -43,6 +48,7 @@
     <button id="done" class="primary" title="Tell Claude you are finished">Done - continue</button>
   </div>
   <div id="ask"></div>
+  <div id="vnc" hidden aria-label="Live browser, real time. Click and type directly."></div>
   <div id="screen" tabindex="0" aria-label="Live browser. Click to interact; type when focused.">
     <img id="img" alt="The browser page">
     <span class="hint">click &amp; type here</span>
@@ -105,6 +111,7 @@
 
   // -- state and rendering -------------------------------------------------------
   const state = { tab: null, url: "", width: 1280, height: 900 };
+  let live = null, vncTried = false;  // the real-time noVNC connection, when the host allows it
   let busy = false, stopped = false, lastInput = Date.now();
 
   function applyContext(ctx) {
@@ -127,6 +134,8 @@
         try {
           const info = JSON.parse(b.text);
           if (info && typeof info.url === "string") {
+            if (info.vnc && !vncTried) { vncTried = true; startVnc(info.vnc); }
+            delete info.vnc;
             Object.assign(state, info);
             if (document.activeElement !== urlBox) urlBox.value = info.url;
           }
@@ -165,7 +174,7 @@
     while (!stopped) {
       await new Promise((r) => setTimeout(r, POLL_MS));
       if (stopped) break;
-      if (busy || document.visibilityState !== "visible") continue;
+      if (live || busy || document.visibilityState !== "visible") continue;
       if (Date.now() - lastInput > IDLE_PAUSE_MS) {
         overlay.textContent = "Paused - click to resume";
         overlay.hidden = false;
@@ -174,6 +183,57 @@
       busy = true;
       try { await call("live_frame", {}); } catch (e) { setStatus(e.message, true); }
       finally { busy = false; }
+    }
+  }
+
+  // -- real time: noVNC over a ticketed WebSocket, falling back to the frame loop -------------
+  function whenNoVnc() {
+    return new Promise((resolve, reject) => {
+      if (window.RFB) return resolve(window.RFB);
+      const timer = setTimeout(() => reject(new Error("viewer did not load")), 5000);
+      window.addEventListener("novnc-ready", () => { clearTimeout(timer); resolve(window.RFB); }, { once: true });
+    });
+  }
+
+  async function freshTicket() {
+    const res = await request("tools/call", { name: "live_ticket", arguments: {} });
+    const text = (res.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+    return JSON.parse(text);
+  }
+
+  async function startVnc(vnc, retried) {
+    let RFB;
+    try { RFB = await whenNoVnc(); } catch (e) { setStatus("Real-time view unavailable; using snapshots."); return; }
+    const box = $("vnc");
+    let connected = false;
+    try {
+      const rfb = new RFB(box, vnc.url + "?ticket=" + encodeURIComponent(vnc.ticket), { wsProtocols: ["binary"] });
+      rfb.scaleViewport = true;
+      rfb.resizeSession = false;
+      rfb.focusOnClick = true;
+      rfb.addEventListener("connect", () => {
+        connected = true;
+        live = rfb;
+        box.hidden = false;
+        screen.hidden = true;
+        status.innerHTML = '<span class="live-dot"></span>Live - click and type directly';
+        status.className = "";
+        reportSize();
+        rfb.focus();
+      });
+      rfb.addEventListener("disconnect", async () => {
+        live = null;
+        box.hidden = true;
+        screen.hidden = false;
+        if (stopped) return;
+        if (connected && !retried) {
+          try { return startVnc({ ...vnc, ...(await freshTicket()) }, true); } catch (_) { /* fall back below */ }
+        }
+        setStatus(connected ? "Real-time view ended; using snapshots." : "Real-time view blocked here; using snapshots.");
+        reportSize();
+      });
+    } catch (e) {
+      setStatus("Real-time view unavailable (" + e.message + "); using snapshots.");
     }
   }
 
@@ -227,6 +287,7 @@
   $("back").addEventListener("click", () => act({ kind: "back" }));
   $("done").addEventListener("click", async () => {
     stopped = true;
+    if (live) { try { live.disconnect(); } catch (_) {} live = null; $("vnc").hidden = true; screen.hidden = false; }
     overlay.textContent = "Handed back to Claude.";
     overlay.hidden = false;
     try {

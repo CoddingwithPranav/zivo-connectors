@@ -30,8 +30,10 @@ from zivo_core.internal import FilesClient
 from zivo_core.server import ConnectorSettings, build_mcp, run_http
 
 from . import __version__, devtools, interact, live, render, tools, transfer, vault
+from .display import Display
 from .session import Session
 from .vault import Vault
+from .vnc_bridge import Tickets, vnc_route
 
 log = logging.getLogger("zivo_browser")
 
@@ -95,6 +97,7 @@ class BrowserApp:
     server: MCPServer[Any]
     session: Session
     routes: list[BaseRoute] = field(default_factory=list)
+    tickets: Tickets | None = None
 
 
 def files_client(config: BrowserConfig) -> FilesClient | None:
@@ -107,10 +110,14 @@ def build(config: BrowserConfig, session: Session | None = None, *, files: Files
     settings = config.settings
     settings.home.mkdir(parents=True, exist_ok=True)
     files = files or files_client(config)
+    realtime = config.display == "xvfb" and Display.available()
+    if config.display == "xvfb" and not realtime:
+        log.warning("ZIVO_BROWSER_DISPLAY=xvfb but Xvfb/x11vnc are not installed: the live view uses snapshots")
+    display = Display() if realtime else None
     session = session or Session(
         settings.home,
         profile=config.profile,
-        headless=config.headless,
+        headless=config.headless and display is None,
         learn=config.learn,
         idle_minutes=config.idle_minutes,
         files=files,
@@ -118,13 +125,18 @@ def build(config: BrowserConfig, session: Session | None = None, *, files: Files
 
     @contextlib.asynccontextmanager
     async def lifespan(_: MCPServer[Any]) -> AsyncIterator[None]:
+        if display is not None:
+            await display.start()
         try:
             yield
         finally:
             await session.close()
+            if display is not None:
+                await display.stop()
 
     secrets_vault = Vault(settings.home / "vault.json", config.vault_key) if config.vault_key else None
-    apps = live.build(session)
+    tickets = Tickets() if realtime else None
+    apps = live.build(session, public_url=settings.public_url, tickets=tickets)
     vault.register_app(apps, secrets_vault)
     server = build_mcp(
         settings,
@@ -139,7 +151,8 @@ def build(config: BrowserConfig, session: Session | None = None, *, files: Files
     render.register(server, session)
     interact.register(server, session, session.state)
     vault.register_tools(server, session, secrets_vault)
-    return BrowserApp(server, session)
+    routes: list[BaseRoute] = [vnc_route(tickets)] if tickets is not None else []
+    return BrowserApp(server, session, routes, tickets)
 
 
 def build_server(config: BrowserConfig, session: Session | None = None) -> tuple[MCPServer[Any], Session]:

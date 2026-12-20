@@ -11,7 +11,7 @@ from starlette.testclient import TestClient
 from zivo_files.share import share_routes
 from zivo_files.store import Shares, Store
 
-from .conftest import PUBLIC
+PUBLIC = "https://files.example.com"
 
 
 @pytest.fixture

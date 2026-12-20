@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 RUNTIME_ENV = "ZIVO_BROWSER_ENGINE_RUNTIME_DIR"
+KIOSK_ENV = "ZIVO_BROWSER_KIOSK"
 # Where compiled page scripts are kept between visits (on disk, never in RAM).
 # Measured 2026-10-31, YouTube/GitHub/Flow revisited on two cores: 14 % faster
 # and 15 % less CPU than with no disk cache. Unset = no disk cache at all.
@@ -205,8 +206,11 @@ class EngineBrowser:
         # A person's screen is 1920x1080 and the page a window inside it; a
         # headless Firefox reports its window size as the screen, so the window
         # is a full screen and each page's viewport is set smaller.
+        extra = ["--remote-allow-system-access"]
+        if not self.headless and os.getenv(KIOSK_ENV) == "1":
+            extra.append("--kiosk")  # full-screen on the virtual display the live view streams
         self.process, self.conn = await launch(self.binary, self.profile, headless=self.headless, env=self.env,
-                                               width=1920, height=1080, extra_args=["--remote-allow-system-access"])
+                                               width=1920, height=1080, extra_args=extra)
         self.started_at = time.time()
         self.loop = asyncio.get_running_loop()
         conn = self.conn
