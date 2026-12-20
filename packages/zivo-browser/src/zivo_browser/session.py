@@ -103,6 +103,7 @@ class Session:
                 self._context = await launch_persistent_context(
                     self.profile_dir,
                     headless=self.headless,
+                    block_media=self.headless,  # someone can watch a visible browser: let video play
                     viewport=VIEWPORT,
                     label=self.profile_dir.name,
                     timeout_ms=30_000,

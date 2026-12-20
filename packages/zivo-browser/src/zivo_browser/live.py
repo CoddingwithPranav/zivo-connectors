@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 from importlib import resources
 from typing import Annotated, Any, Literal
 
@@ -26,10 +27,12 @@ from pydantic import Field
 
 from .engine import BrowserError, Page
 from .engine.bidi import BidiError
+from .live_page import screen_link
 from .session import Session
 from .tools import friendly, settle
 from .vnc_bridge import Tickets
 
+log = logging.getLogger(__name__)
 RESOURCE = "ui://zivo-browser/live.html"
 FRAME_QUALITY = 60
 APP_ONLY: list[Literal["app"]] = ["app"]
@@ -57,8 +60,8 @@ def page_html(realtime: bool) -> str:
     return html
 
 
-def build(session: Session, *, public_url: str | None = None, tickets: Tickets | None = None) -> Apps:
-    """The live view app. `tickets` turns on the real-time channel (the display must be running)."""
+def build(session: Session, *, public_url: str | None = None, tickets: Tickets | None = None, links: Tickets | None = None) -> Apps:
+    """The live view app. `tickets` turns on the real-time channel (the display must be running); `links` the full-screen page."""
     realtime = tickets is not None and bool(public_url)
     ws_origin = "wss://" + (public_url or "").split("://", 1)[-1].rstrip("/")
     apps = Apps()
@@ -75,6 +78,9 @@ def build(session: Session, *, public_url: str | None = None, tickets: Tickets |
         if not realtime or tickets is None:
             return None
         return {"url": f"{ws_origin}/live/vnc", "ticket": tickets.mint()}
+
+    def open_url() -> str | None:
+        return screen_link(public_url, links) if realtime and links is not None and public_url else None
 
     @apps.tool(resource_uri=RESOURCE, annotations=INTERNAL, structured_output=False, title="Show the browser live")
     @friendly
@@ -93,9 +99,13 @@ def build(session: Session, *, public_url: str | None = None, tickets: Tickets |
             await page.goto(url if "://" in url else f"https://{url}", timeout=45_000)
             await settle(page, 1500)
         info, image = await frame(name, page)
+        summary = f"Live view of {name} is open. Asked the person: {reason}"
         if (vnc := vnc_info()) is not None:
-            info = json.dumps({**json.loads(info), "vnc": vnc})
-        return [f"Live view of {name} is open. Asked the person: {reason}", info, image]
+            link = open_url()
+            info = json.dumps({**json.loads(info), "vnc": vnc, "open_url": link})
+            if link:
+                summary += f" Full-screen live page (works on phones; link valid 10 minutes, single use): {link}"
+        return [summary, info, image]
 
     @apps.tool(resource_uri=RESOURCE, visibility=APP_ONLY, annotations=INTERNAL, structured_output=False, title="Live view ticket")
     @friendly
@@ -105,6 +115,25 @@ def build(session: Session, *, public_url: str | None = None, tickets: Tickets |
         if vnc is None:
             raise ToolError("The real-time view is off on this server.")
         return json.dumps(vnc)
+
+    @apps.tool(resource_uri=RESOURCE, visibility=APP_ONLY, annotations=INTERNAL, structured_output=False, title="Full-screen link")
+    @friendly
+    async def live_link() -> str:
+        """A fresh single-use link to the full-screen live page (called by the view's Full screen button)."""
+        url = open_url()
+        if url is None:
+            raise ToolError("The full-screen live page is off on this server.")
+        return json.dumps({"url": url})
+
+    @apps.tool(resource_uri=RESOURCE, visibility=APP_ONLY, annotations=INTERNAL, structured_output=False, title="Live view report")
+    @friendly
+    async def live_report(
+        event: Annotated[str, Field(max_length=40)],
+        detail: Annotated[str, Field(max_length=300)] = "",
+    ) -> str:
+        """What happened inside the in-chat view (real time connected, blocked, fell back), for the server's log."""
+        log.info("live view (in chat): %s %s", event, detail)
+        return "noted"
 
     @apps.tool(resource_uri=RESOURCE, visibility=APP_ONLY, annotations=INTERNAL, structured_output=False, title="Live view frame")
     @friendly

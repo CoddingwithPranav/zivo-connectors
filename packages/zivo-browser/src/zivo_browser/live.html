@@ -45,6 +45,7 @@
   <div class="bar">
     <button id="back" title="Back">&larr;</button>
     <input id="url" spellcheck="false" autocomplete="off" aria-label="Address">
+    <button id="full" title="Open the live screen in its own tab: best for touch and typing, works on phones" hidden>Full screen</button>
     <button id="done" class="primary" title="Tell Claude you are finished">Done - continue</button>
   </div>
   <div id="ask"></div>
@@ -135,7 +136,9 @@
           const info = JSON.parse(b.text);
           if (info && typeof info.url === "string") {
             if (info.vnc && !vncTried) { vncTried = true; startVnc(info.vnc); }
+            if (info.open_url) $("full").hidden = false;
             delete info.vnc;
+            delete info.open_url;
             Object.assign(state, info);
             if (document.activeElement !== urlBox) urlBox.value = info.url;
           }
@@ -147,6 +150,9 @@
     }
     reportSize();
   }
+
+  // What happened in here goes to the server's log (Claude's sandbox may block the real-time channel).
+  const report = (event, detail) => request("tools/call", { name: "live_report", arguments: { event, detail: String(detail || "").slice(0, 300) } }).catch(() => {});
 
   function setStatus(text, error) {
     status.textContent = text;
@@ -203,7 +209,11 @@
 
   async function startVnc(vnc, retried) {
     let RFB;
-    try { RFB = await whenNoVnc(); } catch (e) { setStatus("Real-time view unavailable; using snapshots."); return; }
+    try { RFB = await whenNoVnc(); } catch (e) {
+      report("viewer-not-loaded", e.message);
+      setStatus("Real-time view unavailable here; use Full screen, or click the snapshot.");
+      return;
+    }
     const box = $("vnc");
     let connected = false;
     try {
@@ -212,6 +222,7 @@
       rfb.resizeSession = false;
       rfb.focusOnClick = true;
       rfb.addEventListener("connect", () => {
+        if (!connected) report("vnc-connected", "");
         connected = true;
         live = rfb;
         box.hidden = false;
@@ -229,11 +240,13 @@
         if (connected && !retried) {
           try { return startVnc({ ...vnc, ...(await freshTicket()) }, true); } catch (_) { /* fall back below */ }
         }
-        setStatus(connected ? "Real-time view ended; using snapshots." : "Real-time view blocked here; using snapshots.");
+        if (!connected) report("vnc-blocked", "socket closed before connecting");
+        setStatus(connected ? "Real-time view ended; using snapshots." : "Real-time view blocked here; use Full screen, or click the snapshot.");
         reportSize();
       });
     } catch (e) {
-      setStatus("Real-time view unavailable (" + e.message + "); using snapshots.");
+      report("vnc-error", e.message);
+      setStatus("Real-time view unavailable (" + e.message + "); use Full screen, or click the snapshot.");
     }
   }
 
@@ -285,6 +298,14 @@
   $("secret").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("send-secret").click(); } });
   urlBox.addEventListener("keydown", (e) => { if (e.key === "Enter" && urlBox.value.trim()) { act({ kind: "navigate", text: urlBox.value.trim() }); urlBox.blur(); } });
   $("back").addEventListener("click", () => act({ kind: "back" }));
+  $("full").addEventListener("click", async () => {
+    try {
+      const res = await request("tools/call", { name: "live_link", arguments: {} });
+      const url = JSON.parse((res.content || []).filter((b) => b.type === "text").map((b) => b.text).join("")).url;
+      try { await request("ui/open-link", { url }); setStatus("Opened the live screen in a new tab."); }
+      catch (_) { setStatus("Open this link (single use, 10 minutes): " + url); }
+    } catch (e) { setStatus("Could not get a link: " + e.message, true); }
+  });
   $("done").addEventListener("click", async () => {
     stopped = true;
     if (live) { try { live.disconnect(); } catch (_) {} live = null; $("vnc").hidden = true; screen.hidden = false; }

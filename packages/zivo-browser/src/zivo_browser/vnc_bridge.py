@@ -20,6 +20,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 log = logging.getLogger(__name__)
 TICKET_TTL = 60
+COOKIE = "zivo_live"  # the full-screen page's session cookie (see live_page)
 
 
 class Tickets:
@@ -39,13 +40,32 @@ class Tickets:
         expires = self._live.pop(ticket, None)
         return expires is not None and expires > self.clock()
 
+    def check(self, ticket: str) -> bool:
+        """Still valid, without using it up (the full-screen page's cookie)."""
+        expires = self._live.get(ticket)
+        return expires is not None and expires > self.clock()
 
-def vnc_route(tickets: Tickets, host: str = "127.0.0.1", port: int = 5900) -> WebSocketRoute:
+
+def vnc_route(
+    tickets: Tickets,
+    host: str = "127.0.0.1",
+    port: int = 5900,
+    *,
+    sessions: Tickets | None = None,
+    origin: str | None = None,
+) -> WebSocketRoute:
+    """The relay. Admits a single-use ticket (the in-chat view) or, from `origin` only, the full-screen page's cookie."""
+    def admitted(ws: WebSocket) -> bool:
+        if tickets.take(ws.query_params.get("ticket", "")):
+            return True
+        cookie = ws.cookies.get(COOKIE, "")
+        return bool(sessions and origin and cookie and ws.headers.get("origin") == origin and sessions.check(cookie))
+
     async def bridge(ws: WebSocket) -> None:
         offered = ws.headers.get("sec-websocket-protocol", "")
         subprotocol = "binary" if "binary" in [p.strip() for p in offered.split(",")] else None
         await ws.accept(subprotocol=subprotocol)
-        if not tickets.take(ws.query_params.get("ticket", "")):
+        if not admitted(ws):
             await ws.close(code=4401, reason="ticket missing, used or expired")
             return
         try:

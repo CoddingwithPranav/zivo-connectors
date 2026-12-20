@@ -40,6 +40,14 @@ async def test_live_view_gives_a_ticket_when_display_is_on(tmp_path: Path, site:
         assert app.tickets.take(info["vnc"]["ticket"])
         fresh, _, _ = await call(c, "live_ticket")
         assert app.tickets.take(json.loads(fresh)["ticket"])
+        # A full-screen link for phones and for hosts whose sandbox blocks the real-time channel.
+        link = info["open_url"]
+        assert link.startswith("https://browser.example.com/live/open?t=") and link in text.splitlines()[0]
+        assert app.links is not None and app.links.take(link.split("t=", 1)[1])
+        another, _, error = await call(c, "live_link")
+        assert not error and app.links.take(json.loads(another)["url"].split("t=", 1)[1])
+        _, _, error = await call(c, "live_report", event="vnc-blocked", detail="test")
+        assert not error
     await app.session.close()
 
 

@@ -143,6 +143,17 @@ MEDIA_PREFS: dict[str, Any] = {
 }
 
 
+# For a browser a person watches (the live view): video decoders run in their own
+# processes again (with them off, VP9 and AV1 report unsupported and YouTube cannot
+# play), and a click may start playback. Audible autoplay stays blocked, so pages
+# Claude merely visits do not spend the CPU playing video.
+PLAYBACK_PREFS: dict[str, Any] = {
+    "media.rdd-process.enabled": True,
+    "media.utility-process.enabled": True,
+    "media.autoplay.default": 1,  # block audible autoplay only
+    "media.autoplay.blocking_policy": 0,  # any click on the page counts as permission
+}
+
 # Measured 2026-10-31, four accounts on Wikipedia → YouTube → GitHub pinned to
 # two cores: 24.7 s / 378 MB an account before, 20.5 s / 360 MB after. Code is
 # compiled later (a page's one-off scripts never reach the optimiser), heaps
@@ -206,6 +217,8 @@ def engine_prefs(*, block_media: bool = True) -> dict[str, Any]:
         prefs["layout.frame_rate"] = int(rate)
     if block_media:
         prefs.update(MEDIA_PREFS)
+    else:
+        prefs.update(PLAYBACK_PREFS)
     return prefs
 
 

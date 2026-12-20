@@ -2,7 +2,7 @@
 FROM python:3.12-slim-bookworm
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends firefox-esr xvfb x11vnc fonts-dejavu-core fonts-noto-color-emoji \
+ && apt-get install -y --no-install-recommends firefox-esr xvfb x11vnc libavcodec59 fonts-dejavu-core fonts-noto-color-emoji \
       fonts-noto-core ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv

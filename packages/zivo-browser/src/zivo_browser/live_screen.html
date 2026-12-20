@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Zivo Browser · live</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+  :root { color-scheme: dark; --bar: #1b1f2a; --ink: #e8ebf2; --dim: #9aa3b5; --blue: #2B3FD6; --yellow: #FFC93C; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0f1218; color: var(--ink); font: 14px/1.4 system-ui, sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; background: var(--bar);
+           padding-top: max(8px, env(safe-area-inset-top)); }
+  .name { font-weight: 600; margin-right: 4px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); display: inline-block; }
+  .dot.on { background: #35d07f; box-shadow: 0 0 0 3px rgba(53, 208, 127, .2); }
+  #status { color: var(--dim); flex: 1 1 160px; }
+  input, button { font: inherit; color: var(--ink); background: #262b38; border: 1px solid #343b4c; border-radius: 8px; padding: 6px 10px; }
+  button { cursor: pointer; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
+  #type { width: min(42vw, 260px); }
+  #screen { position: relative; min-height: 0; }
+  #screen > div { width: 100%; height: 100%; }
+  #note { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); text-align: center; padding: 24px; pointer-events: none; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span><span class="name">Zivo Browser</span>
+  <span id="status" role="status">Connecting...</span>
+  <input id="type" placeholder="Type here to send keys" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+         aria-label="Text typed here goes straight to the browser">
+  <button id="keys-enter" title="Press Enter in the browser">Enter</button>
+  <button id="full" title="Use the whole screen">Full screen</button>
+</header>
+<main id="screen"><div id="vnc"></div><div id="note">Connecting to the browser...</div></main>
+<!--NOVNC-->
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const KEYSYM = { Enter: 0xff0d, Backspace: 0xff08, Tab: 0xff09, Escape: 0xff1b, Delete: 0xffff, ArrowLeft: 0xff51,
+                   ArrowUp: 0xff52, ArrowRight: 0xff53, ArrowDown: 0xff54, Home: 0xff50, End: 0xff57 };
+  let rfb = null, tries = 0;
+
+  function status(text, live) {
+    $("status").textContent = text;
+    $("dot").className = live ? "dot on" : "dot";
+  }
+
+  function whenNoVnc() {
+    return new Promise((resolve, reject) => {
+      if (window.RFB) return resolve(window.RFB);
+      const timer = setTimeout(() => reject(new Error("viewer did not load")), 8000);
+      window.addEventListener("novnc-ready", () => { clearTimeout(timer); resolve(window.RFB); }, { once: true });
+    });
+  }
+
+  async function connect() {
+    let RFB;
+    try { RFB = await whenNoVnc(); } catch (e) { status("Could not load the viewer: " + e.message); return; }
+    const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/live/vnc";
+    rfb = new RFB($("vnc"), url, { wsProtocols: ["binary"] });
+    rfb.scaleViewport = true;
+    rfb.resizeSession = false;
+    rfb.focusOnClick = true;
+    rfb.showDotCursor = true;
+    rfb.addEventListener("connect", () => {
+      tries = 0;
+      $("note").hidden = true;
+      status("Live: click, tap, drag and type directly", true);
+      rfb.focus();
+    });
+    rfb.addEventListener("disconnect", (event) => {
+      rfb = null;
+      $("note").hidden = false;
+      if (tries++ < 5) {
+        status("Reconnecting...");
+        $("note").textContent = "Reconnecting...";
+        setTimeout(connect, 800 * tries);
+      } else {
+        status(event.detail && event.detail.clean ? "Disconnected." : "Lost the connection.");
+        $("note").textContent = "This live link has ended. Ask Claude to open the live view again.";
+      }
+    });
+  }
+
+  // Phones open no keyboard for a remote screen: what is typed in the box goes straight to the browser.
+  const sendText = (text) => {
+    if (!rfb) return;
+    for (const ch of text) {
+      const code = ch.codePointAt(0);
+      rfb.sendKey(code < 0x100 ? code : 0x01000000 | code, null);
+    }
+  };
+  const box = $("type");
+  box.addEventListener("input", () => { sendText(box.value); box.value = ""; });
+  box.addEventListener("keydown", (e) => {
+    if (rfb && KEYSYM[e.key] && !box.value) { e.preventDefault(); rfb.sendKey(KEYSYM[e.key], e.code); }
+  });
+  $("keys-enter").addEventListener("click", () => { if (rfb) { rfb.sendKey(KEYSYM.Enter, "Enter"); rfb.focus(); } });
+  $("full").addEventListener("click", () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  });
+  connect();
+})();
+</script>
+</body>
+</html>

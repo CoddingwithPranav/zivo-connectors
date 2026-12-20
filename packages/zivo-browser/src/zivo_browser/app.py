@@ -33,6 +33,7 @@ from zivo_core.server import ConnectorSettings, build_mcp, run_http
 
 from . import __version__, devtools, interact, job_tools, live, render, tools, transfer, vault
 from .display import Display
+from .live_page import LINK_TTL, SESSION_TTL, screen_routes
 from .session import Session
 from .vault import Vault
 from .vnc_bridge import Tickets, vnc_route
@@ -107,6 +108,7 @@ class BrowserApp:
     session: Session
     routes: list[BaseRoute] = field(default_factory=list)
     tickets: Tickets | None = None
+    links: Tickets | None = None
 
 
 def files_client(config: BrowserConfig) -> FilesClient | None:
@@ -154,7 +156,9 @@ def build(
 
     secrets_vault = Vault(settings.home / "vault.json", config.vault_key) if config.vault_key else None
     tickets = Tickets() if realtime else None
-    apps = live.build(session, public_url=settings.public_url, tickets=tickets)
+    links = Tickets(ttl=LINK_TTL) if realtime else None
+    sessions = Tickets(ttl=SESSION_TTL)
+    apps = live.build(session, public_url=settings.public_url, tickets=tickets, links=links)
     vault.register_app(apps, secrets_vault)
     server = build_mcp(
         settings,
@@ -171,8 +175,11 @@ def build(
     interact.register(server, session, session.state)
     vault.register_tools(server, session, secrets_vault)
     job_tools.register(server, jobs)
-    routes: list[BaseRoute] = [vnc_route(tickets)] if tickets is not None else []
-    return BrowserApp(server, session, routes, tickets)
+    routes: list[BaseRoute] = []
+    if tickets is not None and links is not None:
+        origin = (settings.public_url or "").rstrip("/") or None
+        routes = [vnc_route(tickets, sessions=sessions, origin=origin), *screen_routes(links, sessions)]
+    return BrowserApp(server, session, routes, tickets, links)
 
 
 def build_server(config: BrowserConfig, session: Session | None = None) -> tuple[MCPServer[Any], Session]:
